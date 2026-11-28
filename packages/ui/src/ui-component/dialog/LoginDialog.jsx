@@ -49,6 +49,11 @@ const LoginDialog = ({ show, dialogProps, onConfirm }) => {
                 <div style={{ marginTop: 20 }}></div>
                 <Typography>Password</Typography>
                 <Input inputParam={passwordInput} onChange={(newValue) => setPasswordVal(newValue)} value={passwordVal} />
+                {dialogProps.errorMessage && (
+                    <Typography color='error' sx={{ mt: 2 }}>
+                        {dialogProps.errorMessage}
+                    </Typography>
+                )}
             </DialogContent>
             <DialogActions>
                 <StyledButton variant='contained' onClick={() => onConfirm(usernameVal, passwordVal)}>

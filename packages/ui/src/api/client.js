@@ -1,26 +1,15 @@
 import axios from 'axios'
 import { baseURL } from '@/store/constant'
 
+// Older versions kept the basic auth password here; drop it so it does not linger after upgrading.
+localStorage.removeItem('password')
+
 const apiClient = axios.create({
     baseURL: `${baseURL}/api/v1`,
     headers: {
         'Content-type': 'application/json',
         'x-request-from': 'internal'
     }
-})
-
-apiClient.interceptors.request.use(function (config) {
-    const username = localStorage.getItem('username')
-    const password = localStorage.getItem('password')
-
-    if (username && password) {
-        config.auth = {
-            username,
-            password
-        }
-    }
-
-    return config
 })
 
 export default apiClient

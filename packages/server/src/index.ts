@@ -27,6 +27,8 @@ import { OpenTelemetry } from './metrics/OpenTelemetry'
 import { QueueManager } from './queue/QueueManager'
 import { RedisEventSubscriber } from './queue/RedisEventSubscriber'
 import { WHITELIST_URLS } from './utils/constants'
+import { createDashboardSession } from './utils/dashboardSession'
+import { randomBytes } from 'crypto'
 import 'global-agent/bootstrap'
 
 declare global {
@@ -162,6 +164,10 @@ export class App {
             const basicAuthMiddleware = basicAuth({
                 users: { [username]: password }
             })
+            const sessionSecret = await getEncryptionKey().catch(() => randomBytes(32).toString('hex'))
+            const dashboardSession = createDashboardSession(username, password, sessionSecret)
+            this.app.post('/api/v1/auth/login', dashboardSession.login)
+            this.app.post('/api/v1/auth/logout', dashboardSession.logout)
             this.app.use(async (req, res, next) => {
                 // Step 1: Check if the req path contains /api/v1 regardless of case
                 if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {
@@ -172,6 +178,7 @@ export class App {
                         if (isWhitelisted) {
                             next()
                         } else if (req.headers['x-request-from'] === 'internal') {
+                            if (dashboardSession.isAuthenticated(req)) return next()
                             basicAuthMiddleware(req, res, next)
                         } else {
                             const isKeyValidated = await validateAPIKey(req)

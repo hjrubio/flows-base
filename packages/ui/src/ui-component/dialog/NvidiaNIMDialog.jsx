@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import axios from 'axios'
 import PropTypes from 'prop-types'
 import {
     Dialog,
@@ -17,6 +16,7 @@ import {
     FormControl,
     InputLabel
 } from '@mui/material'
+import nimApi from '@/api/nvidianim'
 
 const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
     const portalElement = document.getElementById('portal')
@@ -42,7 +42,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
     const handleDownloadInstaller = async () => {
         try {
             setLoading(true)
-            await axios.get('/api/v1/nvidia-nim/download-installer')
+            await nimApi.downloadInstaller()
             setLoading(false)
         } catch (err) {
             let errorData = err.message
@@ -59,7 +59,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
     const preload = async () => {
         try {
             setLoading(true)
-            await axios.get('/api/v1/nvidia-nim/preload')
+            await nimApi.preload()
             setLoading(false)
             setActiveStep(1)
         } catch (err) {
@@ -78,7 +78,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
         try {
             setLoading(true)
             try {
-                const imageResponse = await axios.post('/api/v1/nvidia-nim/get-image', { imageTag })
+                const imageResponse = await nimApi.getImage({ imageTag })
                 if (imageResponse.data && imageResponse.data.tag === imageTag) {
                     setLoading(false)
                     setActiveStep(2)
@@ -92,11 +92,11 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
             }
 
             // Get token first
-            const tokenResponse = await axios.get('/api/v1/nvidia-nim/get-token')
+            const tokenResponse = await nimApi.getToken()
             const apiKey = tokenResponse.data.access_token
 
             // Pull image
-            await axios.post('/api/v1/nvidia-nim/pull-image', {
+            await nimApi.pullImage({
                 imageTag,
                 apiKey
             })
@@ -104,7 +104,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
             // Start polling for image status
             const interval = setInterval(async () => {
                 try {
-                    const imageResponse = await axios.post('/api/v1/nvidia-nim/get-image', { imageTag })
+                    const imageResponse = await nimApi.getImage({ imageTag })
                     if (imageResponse.data) {
                         clearInterval(interval)
                         setLoading(false)
@@ -137,7 +137,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
         try {
             setLoading(true)
             try {
-                const containerResponse = await axios.post('/api/v1/nvidia-nim/get-container', { imageTag })
+                const containerResponse = await nimApi.getContainer({ imageTag })
                 if (containerResponse.data && containerResponse.data && containerResponse.data.status === 'running') {
                     // wait additional 10 seconds for container to be ready
                     await new Promise((resolve) => setTimeout(resolve, 10000))
@@ -153,10 +153,10 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
                 }
             }
 
-            const tokenResponse = await axios.get('/api/v1/nvidia-nim/get-token')
+            const tokenResponse = await nimApi.getToken()
             const apiKey = tokenResponse.data.access_token
 
-            await axios.post('/api/v1/nvidia-nim/start-container', {
+            await nimApi.startContainer({
                 imageTag,
                 apiKey
             })
@@ -164,7 +164,7 @@ const NvidiaNIMDialog = ({ open, onClose, onComplete }) => {
             // Start polling for container status
             const interval = setInterval(async () => {
                 try {
-                    const containerResponse = await axios.post('/api/v1/nvidia-nim/get-container', { imageTag })
+                    const containerResponse = await nimApi.getContainer({ imageTag })
                     if (containerResponse.data) {
                         clearInterval(interval)
                         setLoading(false)

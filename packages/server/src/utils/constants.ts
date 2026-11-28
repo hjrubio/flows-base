@@ -17,9 +17,10 @@ export const WHITELIST_URLS = [
     '/api/v1/ping',
     '/api/v1/version',
     '/api/v1/attachments',
-    '/api/v1/metrics',
-    '/api/v1/nvidia-nim'
+    '/api/v1/metrics'
 ]
+
+export const NVIDIA_NIM_SUPPORTED_IMAGES = ['nv-mistralai/mistral-nemo-12b-instruct:latest', 'meta/llama-3.1-8b-instruct-rtx:latest']
 
 export const OMIT_QUEUE_JOB_DATA = ['componentNodes', 'appDataSource', 'sseStreamer', 'telemetry', 'cachePool']
 

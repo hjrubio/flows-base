@@ -1,5 +1,6 @@
 import { Request } from 'express'
 import * as path from 'path'
+import { validate as uuidValidate } from 'uuid'
 import {
     addArrayFilesToStorage,
     getFileFromUpload,
@@ -10,6 +11,8 @@ import {
 } from 'flowise-components'
 import { getRunningExpressApp } from './getRunningExpressApp'
 import { getErrorMessage } from '../errors/utils'
+
+const CHAT_ID_PATTERN = /^(?!\.+$)[A-Za-z0-9_.@-]{1,255}$/
 
 /**
  * Create attachment
@@ -30,6 +33,13 @@ export const createFileAttachment = async (req: Request) => {
         throw new Error(
             'Params chatId is required! Please provide chatflowId and chatId in the URL: /api/v1/attachments/:chatflowId/:chatId'
         )
+    }
+
+    if (!uuidValidate(chatflowid) || !CHAT_ID_PATTERN.test(chatId)) {
+        for (const file of (req.files as Express.Multer.File[]) || []) {
+            await removeSpecificFileFromUpload(file.path ?? file.key)
+        }
+        throw new Error('Invalid chatflowId or chatId')
     }
 
     // Find FileLoader node

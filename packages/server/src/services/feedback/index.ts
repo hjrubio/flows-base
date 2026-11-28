@@ -38,12 +38,17 @@ const createChatMessageFeedbackForChatflow = async (requestBody: Partial<IChatMe
     }
 }
 
-// Add chatmessage feedback
-const updateChatMessageFeedbackForChatflow = async (feedbackId: string, requestBody: Partial<IChatMessageFeedback>): Promise<any> => {
+// Update chatmessage feedback
+const updateChatMessageFeedbackForChatflow = async (
+    feedbackId: string,
+    requestBody: Partial<IChatMessageFeedback>,
+    isAdmin: boolean = false
+): Promise<any> => {
     try {
-        const dbResponse = await utilUpdateChatMessageFeedback(feedbackId, requestBody)
+        const dbResponse = await utilUpdateChatMessageFeedback(feedbackId, requestBody, isAdmin)
         return dbResponse
     } catch (error) {
+        if (error instanceof InternalFlowiseError) throw error
         throw new InternalFlowiseError(
             StatusCodes.INTERNAL_SERVER_ERROR,
             `Error: feedbackService.updateChatMessageFeedbackForChatflow - ${getErrorMessage(error)}`

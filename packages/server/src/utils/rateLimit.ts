@@ -5,6 +5,8 @@ import { Mutex } from 'async-mutex'
 import { RedisStore } from 'rate-limit-redis'
 import Redis from 'ioredis'
 import { QueueEvents, QueueEventsListener, QueueEventsProducer } from 'bullmq'
+import { ChatFlow } from '../database/entities/ChatFlow'
+import { getRunningExpressApp } from './getRunningExpressApp'
 
 interface CustomListener extends QueueEventsListener {
     updateRateLimiter: (args: { limitDuration: number; limitMax: number; limitMsg: string; id: string }) => void
@@ -110,12 +112,30 @@ export class RateLimiterManager {
         }
     }
 
-    public getRateLimiter(): (req: Request, res: Response, next: NextFunction) => void {
-        return (req: Request, res: Response, next: NextFunction) => {
-            const id = req.params.id
-            if (!this.rateLimiters[id]) return next()
-            const idRateLimiter = this.rateLimiters[id]
-            return idRateLimiter(req, res, next)
+    public getRateLimiter(): (req: Request, res: Response, next: NextFunction) => Promise<void> {
+        return async (req: Request, res: Response, next: NextFunction) => {
+            try {
+                const requestedId = req.params.id
+                if (!requestedId) return next()
+
+                // The database may match ids the limiter keys do not (uuid parsing on Postgres,
+                // case/accent-insensitive collations on MySQL), so resolve the stored chatflow
+                // and make every later handler use its canonical id.
+                const chatflow = await getRunningExpressApp()
+                    .AppDataSource.getRepository(ChatFlow)
+                    .findOne({
+                        select: { id: true },
+                        where: { id: requestedId }
+                    })
+                if (!chatflow) return next()
+                req.params.id = chatflow.id
+
+                const idRateLimiter = this.rateLimiters[chatflow.id]
+                if (!idRateLimiter) return next()
+                return idRateLimiter(req, res, next)
+            } catch (error) {
+                next(error)
+            }
         }
     }
 

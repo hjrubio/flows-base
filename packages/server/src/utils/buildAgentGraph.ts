@@ -36,6 +36,7 @@ export const buildAgentGraph = async ({
     agentflow,
     flowConfig,
     incomingInput,
+    fileOverrides = {},
     nodes,
     edges,
     initializedNodes,
@@ -55,6 +56,7 @@ export const buildAgentGraph = async ({
     agentflow: IChatFlow
     flowConfig: IFlowConfig
     incomingInput: IncomingInput
+    fileOverrides?: ICommonObject
     nodes: IReactFlowNode[]
     edges: IReactFlowEdge[]
     initializedNodes: IReactFlowNode[]
@@ -134,6 +136,7 @@ export const buildAgentGraph = async ({
                     prependHistoryMessages: incomingInput.history,
                     chatHistory,
                     overrideConfig: incomingInput?.overrideConfig,
+                    fileOverrides,
                     threadId: sessionId || chatId,
                     summarization: seqAgentNodes.some((node) => node.data.inputs?.summarization),
                     uploadedFilesContent
@@ -152,6 +155,7 @@ export const buildAgentGraph = async ({
                     prependHistoryMessages: incomingInput.history,
                     chatHistory,
                     overrideConfig: incomingInput?.overrideConfig,
+                    fileOverrides,
                     threadId: sessionId || chatId,
                     action: incomingInput.action,
                     uploadedFilesContent
@@ -413,6 +417,7 @@ type MultiAgentsGraphParams = {
     prependHistoryMessages?: IMessage[]
     chatHistory?: IMessage[]
     overrideConfig?: ICommonObject
+    fileOverrides?: ICommonObject
     threadId?: string
     summarization?: boolean
     uploadedFilesContent?: string
@@ -430,6 +435,7 @@ const compileMultiAgentsGraph = async (params: MultiAgentsGraphParams) => {
         prependHistoryMessages = [],
         chatHistory = [],
         overrideConfig = {},
+        fileOverrides = {},
         threadId,
         summarization = false,
         uploadedFilesContent
@@ -470,7 +476,7 @@ const compileMultiAgentsGraph = async (params: MultiAgentsGraphParams) => {
 
         let flowNodeData = cloneDeep(workerNode.data)
         if (overrideConfig && apiOverrideStatus)
-            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides)
+            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides, fileOverrides)
         flowNodeData = await resolveVariables(
             flowNodeData,
             reactFlowNodes,
@@ -511,7 +517,7 @@ const compileMultiAgentsGraph = async (params: MultiAgentsGraphParams) => {
         let flowNodeData = cloneDeep(supervisorNode.data)
 
         if (overrideConfig && apiOverrideStatus)
-            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides)
+            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides, fileOverrides)
         flowNodeData = await resolveVariables(
             flowNodeData,
             reactFlowNodes,
@@ -620,6 +626,7 @@ type SeqAgentsGraphParams = {
     prependHistoryMessages?: IMessage[]
     chatHistory?: IMessage[]
     overrideConfig?: ICommonObject
+    fileOverrides?: ICommonObject
     threadId?: string
     action?: IAction
     uploadedFilesContent?: string
@@ -637,6 +644,7 @@ const compileSeqAgentsGraph = async (params: SeqAgentsGraphParams) => {
         prependHistoryMessages = [],
         chatHistory = [],
         overrideConfig = {},
+        fileOverrides = {},
         threadId,
         action,
         uploadedFilesContent
@@ -696,7 +704,7 @@ const compileSeqAgentsGraph = async (params: SeqAgentsGraphParams) => {
 
         flowNodeData = cloneDeep(node.data)
         if (overrideConfig && apiOverrideStatus)
-            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides)
+            flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides, fileOverrides)
         flowNodeData = await resolveVariables(
             flowNodeData,
             reactFlowNodes,

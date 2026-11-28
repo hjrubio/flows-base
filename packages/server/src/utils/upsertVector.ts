@@ -2,6 +2,7 @@ import { Request } from 'express'
 import * as path from 'path'
 import { cloneDeep, omit } from 'lodash'
 import {
+    ICommonObject,
     IMessage,
     addArrayFilesToStorage,
     mapMimeTypeToInputField,
@@ -53,6 +54,7 @@ export const executeUpsert = async ({
     const chatflowid = chatflow.id
     const apiMessageId = uuidv4()
 
+    const fileOverrides: ICommonObject = {}
     if (files?.length) {
         overrideConfig = { ...incomingInput }
         for (const file of files) {
@@ -76,8 +78,8 @@ export const executeUpsert = async ({
                 fileInputField = fileInputFieldFromExt
             }
 
-            if (overrideConfig[fileInputField]) {
-                const existingFileInputField = overrideConfig[fileInputField].replace('FILE-STORAGE::', '')
+            if (fileOverrides[fileInputField]) {
+                const existingFileInputField = fileOverrides[fileInputField].replace('FILE-STORAGE::', '')
                 const existingFileInputFieldArray = JSON.parse(existingFileInputField)
 
                 const newFileInputField = storagePath.replace('FILE-STORAGE::', '')
@@ -85,9 +87,9 @@ export const executeUpsert = async ({
 
                 const updatedFieldArray = existingFileInputFieldArray.concat(newFileInputFieldArray)
 
-                overrideConfig[fileInputField] = `FILE-STORAGE::${JSON.stringify(updatedFieldArray)}`
+                fileOverrides[fileInputField] = `FILE-STORAGE::${JSON.stringify(updatedFieldArray)}`
             } else {
-                overrideConfig[fileInputField] = storagePath
+                fileOverrides[fileInputField] = storagePath
             }
 
             await removeSpecificFileFromUpload(file.path ?? file.key)
@@ -165,6 +167,7 @@ export const executeUpsert = async ({
         chatflowid,
         appDataSource,
         overrideConfig,
+        fileOverrides,
         apiOverrideStatus,
         nodeOverrides,
         availableVariables,

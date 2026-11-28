@@ -76,7 +76,8 @@ const initEndingNode = async ({
     availableVariables,
     apiOverrideStatus,
     nodeOverrides,
-    variableOverrides
+    variableOverrides,
+    fileOverrides
 }: {
     endingNodeIds: string[]
     componentNodes: IComponentNodes
@@ -88,6 +89,7 @@ const initEndingNode = async ({
     apiOverrideStatus: boolean
     nodeOverrides: INodeOverrides
     variableOverrides: IVariableOverride[]
+    fileOverrides: ICommonObject
 }): Promise<{ endingNodeData: INodeData; endingNodeInstance: any }> => {
     const question = incomingInput.question
     const chatHistory = flowConfig.chatHistory
@@ -103,7 +105,13 @@ const initEndingNode = async ({
     }
 
     if (incomingInput.overrideConfig && apiOverrideStatus) {
-        nodeToExecute.data = replaceInputsWithConfig(nodeToExecute.data, incomingInput.overrideConfig, nodeOverrides, variableOverrides)
+        nodeToExecute.data = replaceInputsWithConfig(
+            nodeToExecute.data,
+            incomingInput.overrideConfig,
+            nodeOverrides,
+            variableOverrides,
+            fileOverrides
+        )
     }
 
     const reactFlowNodeData: INodeData = await resolveVariables(
@@ -322,6 +330,7 @@ export const executeFlow = async ({
     }
 
     // Process form data body with files
+    const fileOverrides: ICommonObject = {}
     if (files?.length) {
         overrideConfig = { ...incomingInput }
         for (const file of files) {
@@ -345,8 +354,8 @@ export const executeFlow = async ({
                 fileInputField = fileInputFieldFromExt
             }
 
-            if (overrideConfig[fileInputField]) {
-                const existingFileInputField = overrideConfig[fileInputField].replace('FILE-STORAGE::', '')
+            if (fileOverrides[fileInputField]) {
+                const existingFileInputField = fileOverrides[fileInputField].replace('FILE-STORAGE::', '')
                 const existingFileInputFieldArray = JSON.parse(existingFileInputField)
 
                 const newFileInputField = storagePath.replace('FILE-STORAGE::', '')
@@ -354,9 +363,9 @@ export const executeFlow = async ({
 
                 const updatedFieldArray = existingFileInputFieldArray.concat(newFileInputFieldArray)
 
-                overrideConfig[fileInputField] = `FILE-STORAGE::${JSON.stringify(updatedFieldArray)}`
+                fileOverrides[fileInputField] = `FILE-STORAGE::${JSON.stringify(updatedFieldArray)}`
             } else {
-                overrideConfig[fileInputField] = storagePath
+                fileOverrides[fileInputField] = storagePath
             }
 
             await removeSpecificFileFromUpload(file.path ?? file.key)
@@ -450,6 +459,7 @@ export const executeFlow = async ({
         chatflowid,
         appDataSource,
         overrideConfig,
+        fileOverrides,
         apiOverrideStatus,
         nodeOverrides,
         availableVariables,
@@ -468,6 +478,7 @@ export const executeFlow = async ({
             agentflow,
             flowConfig,
             incomingInput,
+            fileOverrides,
             nodes,
             edges,
             initializedNodes: reactFlowNodes,
@@ -611,7 +622,8 @@ export const executeFlow = async ({
             availableVariables,
             apiOverrideStatus,
             nodeOverrides,
-            variableOverrides
+            variableOverrides,
+            fileOverrides
         })
 
         /*** If user uploaded files from chat, prepend the content of the files ***/

@@ -1,7 +1,18 @@
 import axios from 'axios'
 import { Request, Response, NextFunction } from 'express'
+import { StatusCodes } from 'http-status-codes'
+import { InternalFlowiseError } from '../../errors/internalFlowiseError'
+import { NVIDIA_NIM_SUPPORTED_IMAGES } from '../../utils/constants'
 
 const { NimContainerManager } = require('nim-container-manager')
+
+const getSupportedImageTag = (req: Request, caller: string): string => {
+    const imageTag = req.body?.imageTag
+    if (typeof imageTag !== 'string' || !NVIDIA_NIM_SUPPORTED_IMAGES.includes(imageTag)) {
+        throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, `Error: nimController.${caller} - unsupported imageTag`)
+    }
+    return imageTag
+}
 
 const getToken = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -42,7 +53,7 @@ const downloadInstaller = async (req: Request, res: Response, next: NextFunction
 
 const pullImage = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const imageTag = req.body.imageTag
+        const imageTag = getSupportedImageTag(req, 'pullImage')
         const apiKey = req.body.apiKey
         await NimContainerManager.pullImage(imageTag, apiKey)
         return res.send(`Pulling image ${imageTag}`)
@@ -53,7 +64,7 @@ const pullImage = async (req: Request, res: Response, next: NextFunction) => {
 
 const startContainer = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const imageTag = req.body.imageTag
+        const imageTag = getSupportedImageTag(req, 'startContainer')
         const apiKey = req.body.apiKey
         await NimContainerManager.startContainer(imageTag, apiKey)
         return res.send(`Starting container ${imageTag}`)

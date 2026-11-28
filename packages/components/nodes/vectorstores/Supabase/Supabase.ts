@@ -233,10 +233,17 @@ class Supabase_VectorStores implements INode {
         }
 
         if (supabaseRPCFilter) {
-            const funcString = `return rpc.${supabaseRPCFilter};`
-            const funcFilter = new Function('rpc', funcString)
+            let calls: RPCFilterCall[] | undefined
+            let parseError: Error | undefined
+            try {
+                calls = parseRPCFilter(String(supabaseRPCFilter))
+            } catch (e) {
+                parseError = e as Error
+            }
             obj.filter = (rpc: SupabaseFilterRPCCall) => {
-                return funcFilter(rpc)
+                // Fail closed: an unparseable filter must never fall back to an unfiltered query
+                if (!calls) throw parseError ?? new Error('Invalid Supabase RPC Filter')
+                return applyRPCFilter(rpc, calls)
             }
         }
 
@@ -244,6 +251,208 @@ class Supabase_VectorStores implements INode {
 
         return resolveVectorStoreOrRetriever(nodeData, vectorStore, obj.filter)
     }
+}
+
+type RPCFilterValue = string | number | boolean | null | RPCFilterValue[] | { [key: string]: RPCFilterValue }
+
+interface RPCFilterCall {
+    method: string
+    args: RPCFilterValue[]
+}
+
+// Filter and transform methods of the PostgREST query builder that the RPC Filter may call
+const ALLOWED_RPC_FILTER_METHODS = new Set([
+    'eq',
+    'neq',
+    'gt',
+    'gte',
+    'lt',
+    'lte',
+    'like',
+    'likeAllOf',
+    'likeAnyOf',
+    'ilike',
+    'ilikeAllOf',
+    'ilikeAnyOf',
+    'is',
+    'in',
+    'contains',
+    'containedBy',
+    'rangeGt',
+    'rangeGte',
+    'rangeLt',
+    'rangeLte',
+    'rangeAdjacent',
+    'overlaps',
+    'textSearch',
+    'match',
+    'not',
+    'or',
+    'filter',
+    'order',
+    'limit',
+    'range'
+])
+
+/**
+ * Parses a query builder chain such as `filter("metadata->a::int", "gt", 5).or("a.eq.1,b.eq.2")`
+ * into a list of method calls. Only allowlisted method names and literal arguments
+ * (strings, numbers, booleans, null, arrays and objects of those) are accepted; the text is never evaluated.
+ */
+const parseRPCFilter = (input: string): RPCFilterCall[] => {
+    let pos = 0
+
+    const fail = (message: string): never => {
+        throw new Error(`Invalid Supabase RPC Filter at position ${pos}: ${message}`)
+    }
+
+    const skipWhitespace = () => {
+        while (pos < input.length && /\s/.test(input[pos])) pos += 1
+    }
+
+    const expect = (char: string) => {
+        skipWhitespace()
+        if (input[pos] !== char) fail(`expected "${char}"`)
+        pos += 1
+    }
+
+    const parseIdentifier = (): string => {
+        skipWhitespace()
+        const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(input.slice(pos))
+        if (!match) return fail('expected an identifier')
+        pos += match[0].length
+        return match[0]
+    }
+
+    const parseString = (): string => {
+        const quote = input[pos]
+        pos += 1
+        let result = ''
+        while (pos < input.length) {
+            const char = input[pos]
+            if (char === quote) {
+                pos += 1
+                return result
+            }
+            if (quote === '`' && char === '$' && input[pos + 1] === '{') fail('template expressions are not allowed')
+            if (char === '\\') {
+                const next = input[pos + 1]
+                if (next === undefined) break
+                const escapes: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', '0': '\0' }
+                if (next === 'u') {
+                    const hex = input.slice(pos + 2, pos + 6)
+                    if (!/^[0-9a-fA-F]{4}$/.test(hex)) fail('invalid unicode escape')
+                    result += String.fromCharCode(parseInt(hex, 16))
+                    pos += 6
+                    continue
+                }
+                result += escapes[next] ?? next
+                pos += 2
+                continue
+            }
+            result += char
+            pos += 1
+        }
+        return fail('unterminated string')
+    }
+
+    const parseValue = (): RPCFilterValue => {
+        skipWhitespace()
+        const char = input[pos]
+        if (char === '"' || char === "'" || char === '`') return parseString()
+        if (char === '[') {
+            pos += 1
+            const items: RPCFilterValue[] = []
+            skipWhitespace()
+            while (input[pos] !== ']') {
+                items.push(parseValue())
+                skipWhitespace()
+                if (input[pos] === ',') {
+                    pos += 1
+                    skipWhitespace()
+                } else if (input[pos] !== ']') {
+                    fail('expected "," or "]"')
+                }
+            }
+            pos += 1
+            return items
+        }
+        if (char === '{') {
+            pos += 1
+            const result: { [key: string]: RPCFilterValue } = {}
+            skipWhitespace()
+            while (input[pos] !== '}') {
+                skipWhitespace()
+                const key = input[pos] === '"' || input[pos] === "'" ? parseString() : parseIdentifier()
+                expect(':')
+                Object.defineProperty(result, key, { value: parseValue(), enumerable: true, writable: true, configurable: true })
+                skipWhitespace()
+                if (input[pos] === ',') {
+                    pos += 1
+                    skipWhitespace()
+                } else if (input[pos] !== '}') {
+                    fail('expected "," or "}"')
+                }
+            }
+            pos += 1
+            return result
+        }
+        const numberMatch = /^-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(input.slice(pos))
+        if (numberMatch) {
+            const value = Number(numberMatch[0])
+            if (!Number.isFinite(value)) fail('number out of range')
+            pos += numberMatch[0].length
+            return value
+        }
+        const keywordMatch = /^(true|false|null)\b/.exec(input.slice(pos))
+        if (keywordMatch) {
+            pos += keywordMatch[0].length
+            return keywordMatch[0] === 'null' ? null : keywordMatch[0] === 'true'
+        }
+        return fail('expected a string, number, boolean, null, array or object literal')
+    }
+
+    const calls: RPCFilterCall[] = []
+    skipWhitespace()
+    while (pos < input.length) {
+        if (calls.length) expect('.')
+        const method = parseIdentifier()
+        if (!ALLOWED_RPC_FILTER_METHODS.has(method)) fail(`method "${method}" is not allowed`)
+        expect('(')
+        const args: RPCFilterValue[] = []
+        skipWhitespace()
+        while (input[pos] !== ')') {
+            args.push(parseValue())
+            skipWhitespace()
+            if (input[pos] === ',') {
+                pos += 1
+                skipWhitespace()
+            } else if (input[pos] !== ')') {
+                fail('expected "," or ")"')
+            }
+        }
+        pos += 1
+        calls.push({ method, args })
+        skipWhitespace()
+        if (input[pos] === ';') {
+            pos += 1
+            skipWhitespace()
+            if (pos < input.length) fail('unexpected input after ";"')
+        }
+    }
+    if (!calls.length) fail('no filter methods found')
+    return calls
+}
+
+const applyRPCFilter = (rpc: SupabaseFilterRPCCall, calls: RPCFilterCall[]): SupabaseFilterRPCCall => {
+    let builder: any = rpc
+    for (const { method, args } of calls) {
+        if (!ALLOWED_RPC_FILTER_METHODS.has(method) || typeof builder?.[method] !== 'function') {
+            throw new Error(`Supabase RPC Filter method "${method}" is not supported`)
+        }
+        builder = builder[method](...args)
+    }
+    return builder
 }
 
 class SupabaseUpsertVectorStore extends SupabaseVectorStore {

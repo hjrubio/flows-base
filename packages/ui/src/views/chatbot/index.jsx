@@ -7,6 +7,7 @@ import LoginDialog from '@/ui-component/dialog/LoginDialog'
 
 // API
 import chatflowsApi from '@/api/chatflows'
+import authApi from '@/api/auth'
 
 // Hooks
 import useApi from '@/hooks/useApi'
@@ -31,10 +32,14 @@ const ChatbotFull = () => {
     const getSpecificChatflowFromPublicApi = useApi(chatflowsApi.getSpecificChatflowFromPublicEndpoint)
     const getSpecificChatflowApi = useApi(chatflowsApi.getSpecificChatflow)
 
-    const onLoginClick = (username, password) => {
-        localStorage.setItem('username', username)
-        localStorage.setItem('password', password)
-        navigate(0)
+    const onLoginClick = async (username, password) => {
+        try {
+            await authApi.login(username, password)
+            localStorage.setItem('username', username)
+            navigate(0)
+        } catch (e) {
+            setLoginDialogProps((prev) => ({ ...prev, errorMessage: 'Invalid username or password' }))
+        }
     }
 
     useEffect(() => {
@@ -46,15 +51,7 @@ const ChatbotFull = () => {
     useEffect(() => {
         if (getSpecificChatflowFromPublicApi.error) {
             if (getSpecificChatflowFromPublicApi.error?.response?.status === 401) {
-                if (localStorage.getItem('username') && localStorage.getItem('password')) {
-                    getSpecificChatflowApi.request(chatflowId)
-                } else {
-                    setLoginDialogProps({
-                        title: 'Login',
-                        confirmButtonName: 'Login'
-                    })
-                    setLoginDialogOpen(true)
-                }
+                getSpecificChatflowApi.request(chatflowId)
             }
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps

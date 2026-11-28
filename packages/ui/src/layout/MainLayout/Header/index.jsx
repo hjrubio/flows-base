@@ -18,6 +18,9 @@ import { IconMenu2 } from '@tabler/icons-react'
 // store
 import { SET_DARKMODE } from '@/store/actions'
 
+// API
+import authApi from '@/api/auth'
+
 // ==============================|| MAIN NAVBAR / HEADER ||============================== //
 
 const MaterialUISwitch = styled(Switch)(({ theme }) => ({
@@ -82,9 +85,13 @@ const Header = ({ handleLeftDrawerToggle }) => {
         localStorage.setItem('isDarkMode', !isDark)
     }
 
-    const signOutClicked = () => {
+    const signOutClicked = async () => {
+        try {
+            await authApi.logout()
+        } catch (e) {
+            console.error(e)
+        }
         localStorage.removeItem('username')
-        localStorage.removeItem('password')
         navigate('/', { replace: true })
         navigate(0)
     }

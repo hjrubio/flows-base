@@ -19,6 +19,7 @@ import ErrorBoundary from '@/ErrorBoundary'
 
 // API
 import chatflowsApi from '@/api/chatflows'
+import authApi from '@/api/auth'
 
 // Hooks
 import useApi from '@/hooks/useApi'
@@ -63,10 +64,14 @@ const Agentflows = () => {
         )
     }
 
-    const onLoginClick = (username, password) => {
-        localStorage.setItem('username', username)
-        localStorage.setItem('password', password)
-        navigate(0)
+    const onLoginClick = async (username, password) => {
+        try {
+            await authApi.login(username, password)
+            localStorage.setItem('username', username)
+            navigate(0)
+        } catch (e) {
+            setLoginDialogProps((prev) => ({ ...prev, errorMessage: 'Invalid username or password' }))
+        }
     }
 
     const addNew = () => {

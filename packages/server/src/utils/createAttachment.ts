@@ -8,8 +8,11 @@ import {
     mapMimeTypeToInputField,
     removeSpecificFileFromUpload
 } from 'flowise-components'
+import { StatusCodes } from 'http-status-codes'
 import { getRunningExpressApp } from './getRunningExpressApp'
 import { getErrorMessage } from '../errors/utils'
+import { InternalFlowiseError } from '../errors/internalFlowiseError'
+import { isValidStorageId } from './validateChatId'
 
 /**
  * Create attachment
@@ -32,6 +35,19 @@ export const createFileAttachment = async (req: Request) => {
         )
     }
 
+    const files = (req.files as Express.Multer.File[]) || []
+
+    if (!isValidStorageId(chatflowid) || !isValidStorageId(chatId)) {
+        for (const file of files) {
+            try {
+                await removeSpecificFileFromUpload(file.path ?? file.key)
+            } catch (error) {
+                // the request is rejected regardless of whether the temporary upload could be removed
+            }
+        }
+        throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, 'Invalid chatflowId or chatId')
+    }
+
     // Find FileLoader node
     const fileLoaderComponent = appServer.nodesPool.componentNodes['fileLoader']
     const fileLoaderNodeInstanceFilePath = fileLoaderComponent.filePath as string
@@ -42,7 +58,6 @@ export const createFileAttachment = async (req: Request) => {
         chatflowid,
         chatId
     }
-    const files = (req.files as Express.Multer.File[]) || []
     const fileAttachments = []
     if (files.length) {
         const isBase64 = req.body.base64

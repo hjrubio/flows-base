@@ -22,6 +22,7 @@ import {
     getAPIOverrideConfig
 } from '../utils'
 import { validateChatflowAPIKey } from './validateKey'
+import { validateChatId } from './validateChatId'
 import { IncomingInput, INodeDirectedGraph, IReactFlowObject, ChatType, IExecuteFlowParams, MODE } from '../Interface'
 import { ChatFlow } from '../database/entities/ChatFlow'
 import { getRunningExpressApp } from '../utils/getRunningExpressApp'
@@ -218,7 +219,7 @@ export const upsertVector = async (req: Request, isInternal: boolean = false) =>
         const httpProtocol = req.get('x-forwarded-proto') || req.protocol
         const baseURL = `${httpProtocol}://${req.get('host')}`
         const incomingInput: IncomingInput = req.body
-        const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
+        const chatId = validateChatId(incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4())
         const files = (req.files as Express.Multer.File[]) || []
 
         if (!isInternal) {

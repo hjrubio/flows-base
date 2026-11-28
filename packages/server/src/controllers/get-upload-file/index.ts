@@ -4,6 +4,7 @@ import contentDisposition from 'content-disposition'
 import { streamStorageFile } from 'flowise-components'
 import { StatusCodes } from 'http-status-codes'
 import { InternalFlowiseError } from '../../errors/internalFlowiseError'
+import { isValidStorageId } from '../../utils/validateChatId'
 
 const streamUploadedFile = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -13,6 +14,9 @@ const streamUploadedFile = async (req: Request, res: Response, next: NextFunctio
         const chatflowId = req.query.chatflowId as string
         const chatId = req.query.chatId as string
         const fileName = req.query.fileName as string
+        if (!isValidStorageId(chatflowId) || !isValidStorageId(chatId)) {
+            throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, `Invalid file path`)
+        }
         res.setHeader('Content-Disposition', contentDisposition(fileName))
         const fileStream = await streamStorageFile(chatflowId, chatId, fileName)
 

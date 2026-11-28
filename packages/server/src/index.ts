@@ -1,5 +1,5 @@
 import express from 'express'
-import { Request, Response } from 'express'
+import { NextFunction, Request, RequestHandler, Response } from 'express'
 import path from 'path'
 import cors from 'cors'
 import http from 'http'
@@ -252,7 +252,7 @@ export class App {
         })
 
         if (process.env.MODE === MODE.QUEUE) {
-            this.app.use('/admin/queues', this.queueManager.getBullBoardRouter())
+            this.app.use('/admin/queues', this.queueDashboardAuthMiddleware(), this.queueManager.getBullBoardRouter())
         }
 
         // ----------------------------------------
@@ -272,6 +272,34 @@ export class App {
 
         // Error handling
         this.app.use(errorHandlerMiddleware)
+    }
+
+    /**
+     * The queue dashboard exposes every job's stored input and output and can modify jobs,
+     * so it always requires credentials. The `x-request-from` header is client-controlled
+     * and is not accepted here.
+     */
+    private queueDashboardAuthMiddleware(): RequestHandler {
+        const username = process.env.FLOWISE_USERNAME
+        const password = process.env.FLOWISE_PASSWORD
+        const basicAuthMiddleware =
+            username && password
+                ? basicAuth({
+                      users: { [username]: password },
+                      challenge: true,
+                      realm: 'Flowise Queue Dashboard'
+                  })
+                : undefined
+
+        return async (req: Request, res: Response, next: NextFunction) => {
+            try {
+                if (await validateAPIKey(req)) return next()
+                if (basicAuthMiddleware) return basicAuthMiddleware(req, res, next)
+                return res.status(401).json({ error: 'Unauthorized Access' })
+            } catch (error) {
+                return next(error)
+            }
+        }
     }
 
     async stopApp() {

@@ -204,6 +204,7 @@ export const ChatMessage = ({ open, chatflowid, isAgentCanvas, isDialog, preview
     // feedback
     const [chatFeedbackStatus, setChatFeedbackStatus] = useState(false)
     const [feedbackId, setFeedbackId] = useState('')
+    const [feedbackMessageId, setFeedbackMessageId] = useState('')
     const [showFeedbackContentDialog, setShowFeedbackContentDialog] = useState(false)
 
     // leads
@@ -1238,6 +1239,7 @@ export const ChatMessage = ({ open, chatflowid, isAgentCanvas, isDialog, preview
                 })
             })
             setFeedbackId(id)
+            setFeedbackMessageId(messageId)
             setShowFeedbackContentDialog(true)
         }
     }
@@ -1267,17 +1269,21 @@ export const ChatMessage = ({ open, chatflowid, isAgentCanvas, isDialog, preview
                 })
             })
             setFeedbackId(id)
+            setFeedbackMessageId(messageId)
             setShowFeedbackContentDialog(true)
         }
     }
 
     const submitFeedbackContent = async (text) => {
         const body = {
+            chatId,
+            messageId: feedbackMessageId,
             content: text
         }
         const result = await chatmessagefeedbackApi.updateFeedback(feedbackId, body)
         if (result.data) {
             setFeedbackId('')
+            setFeedbackMessageId('')
             setShowFeedbackContentDialog(false)
         }
     }

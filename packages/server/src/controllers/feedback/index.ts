@@ -2,9 +2,14 @@ import { Request, Response, NextFunction } from 'express'
 import feedbackService from '../../services/feedback'
 import { InternalFlowiseError } from '../../errors/internalFlowiseError'
 import { StatusCodes } from 'http-status-codes'
+import { validateAdminRequest } from '../../utils/validateKey'
 
+// The /api/v1/feedback path is whitelisted so chat users can submit ratings; reads and admin updates authenticate here
 const getAllChatMessageFeedback = async (req: Request, res: Response, next: NextFunction) => {
     try {
+        if (!(await validateAdminRequest(req))) {
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, 'Unauthorized Access')
+        }
         if (typeof req.params === 'undefined' || !req.params.id) {
             throw new InternalFlowiseError(
                 StatusCodes.PRECONDITION_FAILED,
@@ -52,7 +57,8 @@ const updateChatMessageFeedbackForChatflow = async (req: Request, res: Response,
                 `Error: feedbackController.updateChatMessageFeedbackForChatflow - id not provided!`
             )
         }
-        const apiResponse = await feedbackService.updateChatMessageFeedbackForChatflow(req.params.id, req.body)
+        const isAdmin = await validateAdminRequest(req)
+        const apiResponse = await feedbackService.updateChatMessageFeedbackForChatflow(req.params.id, req.body, isAdmin)
         return res.json(apiResponse)
     } catch (error) {
         next(error)

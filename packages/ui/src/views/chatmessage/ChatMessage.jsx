@@ -50,7 +50,7 @@ import nextAgentGIF from '@/assets/images/next-agent.gif'
 
 // project import
 import { CodeBlock } from '@/ui-component/markdown/CodeBlock'
-import { MemoizedReactMarkdown } from '@/ui-component/markdown/MemoizedReactMarkdown'
+import { MemoizedReactMarkdown, SanitizedHtml } from '@/ui-component/markdown/MemoizedReactMarkdown'
 import SourceDocDialog from '@/ui-component/dialog/SourceDocDialog'
 import ChatFeedbackContentDialog from '@/ui-component/dialog/ChatFeedbackContentDialog'
 import StarterPromptsCard from '@/ui-component/cards/StarterPromptsCard'
@@ -1472,7 +1472,7 @@ export const ChatMessage = ({ open, chatflowid, isAgentCanvas, isDialog, preview
         } else if (item.type === 'html') {
             return (
                 <div style={{ marginTop: '20px' }}>
-                    <div dangerouslySetInnerHTML={{ __html: item.data }}></div>
+                    <SanitizedHtml html={item.data} />
                 </div>
             )
         } else {

@@ -41,7 +41,7 @@ import multiagent_workerPNG from '@/assets/images/multiagent_worker.png'
 import { IconTool, IconDeviceSdCard, IconFileExport, IconEraser, IconX, IconDownload, IconPaperclip } from '@tabler/icons-react'
 
 // Project import
-import { MemoizedReactMarkdown } from '@/ui-component/markdown/MemoizedReactMarkdown'
+import { MemoizedReactMarkdown, SanitizedHtml } from '@/ui-component/markdown/MemoizedReactMarkdown'
 import { CodeBlock } from '@/ui-component/markdown/CodeBlock'
 import SourceDocDialog from '@/ui-component/dialog/SourceDocDialog'
 import { MultiDropdown } from '@/ui-component/dropdown/MultiDropdown'
@@ -802,7 +802,7 @@ const ViewMessagesDialog = ({ show, dialogProps, onCancel }) => {
         } else if (item.type === 'html') {
             return (
                 <div style={{ marginTop: '20px' }}>
-                    <div dangerouslySetInnerHTML={{ __html: item.data }}></div>
+                    <SanitizedHtml html={item.data} />
                 </div>
             )
         } else {

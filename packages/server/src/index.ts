@@ -15,6 +15,7 @@ import { CachePool } from './CachePool'
 import { AbortControllerPool } from './AbortControllerPool'
 import { RateLimiterManager } from './utils/rateLimit'
 import { getAPIKeys } from './utils/apiKey'
+import { getAppCredentials } from './utils/appCredentials'
 import { sanitizeMiddleware, getCorsOptions, getAllowedIframeOrigins } from './utils/XSS'
 import { Telemetry } from './utils/telemetry'
 import flowiseApiV1Router from './routes'
@@ -156,66 +157,43 @@ export class App {
         const URL_CASE_INSENSITIVE_REGEX: RegExp = /\/api\/v1\//i
         const URL_CASE_SENSITIVE_REGEX: RegExp = /\/api\/v1\//
 
-        if (process.env.FLOWISE_USERNAME && process.env.FLOWISE_PASSWORD) {
-            const username = process.env.FLOWISE_USERNAME
-            const password = process.env.FLOWISE_PASSWORD
-            const basicAuthMiddleware = basicAuth({
-                users: { [username]: password }
-            })
-            this.app.use(async (req, res, next) => {
-                // Step 1: Check if the req path contains /api/v1 regardless of case
-                if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {
-                    // Step 2: Check if the req path is case sensitive
-                    if (URL_CASE_SENSITIVE_REGEX.test(req.path)) {
-                        // Step 3: Check if the req path is in the whitelist
-                        const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
-                        if (isWhitelisted) {
-                            next()
-                        } else if (req.headers['x-request-from'] === 'internal') {
-                            basicAuthMiddleware(req, res, next)
-                        } else {
-                            const isKeyValidated = await validateAPIKey(req)
-                            if (!isKeyValidated) {
-                                return res.status(401).json({ error: 'Unauthorized Access' })
-                            }
-                            next()
-                        }
-                    } else {
-                        return res.status(401).json({ error: 'Unauthorized Access' })
-                    }
-                } else {
-                    // If the req path does not contain /api/v1, then allow the request to pass through, example: /assets, /canvas
-                    next()
-                }
-            })
-        } else {
-            this.app.use(async (req, res, next) => {
-                // Step 1: Check if the req path contains /api/v1 regardless of case
-                if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {
-                    // Step 2: Check if the req path is case sensitive
-                    if (URL_CASE_SENSITIVE_REGEX.test(req.path)) {
-                        // Step 3: Check if the req path is in the whitelist
-                        const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
-                        if (isWhitelisted) {
-                            next()
-                        } else if (req.headers['x-request-from'] === 'internal') {
-                            next()
-                        } else {
-                            const isKeyValidated = await validateAPIKey(req)
-                            if (!isKeyValidated) {
-                                return res.status(401).json({ error: 'Unauthorized Access' })
-                            }
-                            next()
-                        }
-                    } else {
-                        return res.status(401).json({ error: 'Unauthorized Access' })
-                    }
-                } else {
-                    // If the req path does not contain /api/v1, then allow the request to pass through, example: /assets, /canvas
-                    next()
-                }
-            })
+        // x-request-from is client-controlled, so it only selects basic auth over API key auth and never grants access by itself
+        const appCredentials = await getAppCredentials()
+        if (appCredentials.generatedPath) {
+            logger.warn(
+                `⚠️ [server]: FLOWISE_USERNAME and FLOWISE_PASSWORD are not set. Sign in to the UI with the generated credentials stored in ${appCredentials.generatedPath}, or set FLOWISE_USERNAME and FLOWISE_PASSWORD.`
+            )
         }
+        const basicAuthMiddleware = basicAuth({
+            users: { [appCredentials.username]: appCredentials.password },
+            unauthorizedResponse: { error: 'Unauthorized Access' }
+        })
+        this.app.use(async (req, res, next) => {
+            // Step 1: Check if the req path contains /api/v1 regardless of case
+            if (URL_CASE_INSENSITIVE_REGEX.test(req.path)) {
+                // Step 2: Check if the req path is case sensitive
+                if (URL_CASE_SENSITIVE_REGEX.test(req.path)) {
+                    // Step 3: Check if the req path is in the whitelist
+                    const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
+                    if (isWhitelisted) {
+                        next()
+                    } else if (req.headers['x-request-from'] === 'internal') {
+                        basicAuthMiddleware(req, res, next)
+                    } else {
+                        const isKeyValidated = await validateAPIKey(req)
+                        if (!isKeyValidated) {
+                            return res.status(401).json({ error: 'Unauthorized Access' })
+                        }
+                        next()
+                    }
+                } else {
+                    return res.status(401).json({ error: 'Unauthorized Access' })
+                }
+            } else {
+                // If the req path does not contain /api/v1, then allow the request to pass through, example: /assets, /canvas
+                next()
+            }
+        })
 
         if (process.env.ENABLE_METRICS === 'true') {
             switch (process.env.METRICS_PROVIDER) {

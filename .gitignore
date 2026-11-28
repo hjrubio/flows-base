@@ -41,6 +41,7 @@
 ## secrets
 **/*.key
 **/api.json
+**/app-credentials.json
 
 ## uploads
 **/uploads

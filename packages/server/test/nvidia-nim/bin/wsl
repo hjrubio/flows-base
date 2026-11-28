@@ -1,0 +1,26 @@
+#!/usr/bin/env node
+/**
+ * Stand-in for the Windows `wsl` executable.
+ * Speaks only the command lines NimContainerManager 1.0.4 actually spawns.
+ * `--list --verbose` is decoded by Node as utf16le, so that reply is utf16le bytes.
+ */
+const args = process.argv.slice(2)
+const joined = args.join(' ')
+
+if (args[0] === '--list' && args.includes('--verbose')) {
+    const text = '  NAME                 STATE           VERSION\n* NVIDIA-Workbench    Running         2\n'
+    process.stdout.write(Buffer.from(text, 'utf16le'))
+    process.exit(0)
+}
+
+if (joined.includes('podman') && joined.includes('version')) {
+    process.stdout.write('Client: podman\nAPI Version: 5.2.2\n')
+    process.exit(0)
+}
+
+if (joined.includes('ip addr')) {
+    process.stdout.write('127.0.0.1\n')
+    process.exit(0)
+}
+
+process.exit(0)

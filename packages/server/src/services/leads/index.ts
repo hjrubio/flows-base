@@ -25,8 +25,13 @@ const createLead = async (body: Partial<ILead>) => {
         const chatId = body.chatId ?? uuidv4()
 
         const newLead = new Lead()
-        Object.assign(newLead, body)
-        Object.assign(newLead, { chatId })
+        Object.assign(newLead, {
+            name: body.name,
+            email: body.email,
+            phone: body.phone,
+            chatflowid: body.chatflowid,
+            chatId
+        })
 
         const appServer = getRunningExpressApp()
         const lead = appServer.AppDataSource.getRepository(Lead).create(newLead)

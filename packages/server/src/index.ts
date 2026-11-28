@@ -26,7 +26,7 @@ import { Prometheus } from './metrics/Prometheus'
 import { OpenTelemetry } from './metrics/OpenTelemetry'
 import { QueueManager } from './queue/QueueManager'
 import { RedisEventSubscriber } from './queue/RedisEventSubscriber'
-import { WHITELIST_URLS } from './utils/constants'
+import { isWhitelistedRequest } from './utils/constants'
 import 'global-agent/bootstrap'
 
 declare global {
@@ -152,7 +152,6 @@ export class App {
         // Add the sanitizeMiddleware to guard against XSS
         this.app.use(sanitizeMiddleware)
 
-        const whitelistURLs = WHITELIST_URLS
         const URL_CASE_INSENSITIVE_REGEX: RegExp = /\/api\/v1\//i
         const URL_CASE_SENSITIVE_REGEX: RegExp = /\/api\/v1\//
 
@@ -168,7 +167,7 @@ export class App {
                     // Step 2: Check if the req path is case sensitive
                     if (URL_CASE_SENSITIVE_REGEX.test(req.path)) {
                         // Step 3: Check if the req path is in the whitelist
-                        const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
+                        const isWhitelisted = isWhitelistedRequest(req.method, req.path)
                         if (isWhitelisted) {
                             next()
                         } else if (req.headers['x-request-from'] === 'internal') {
@@ -195,7 +194,7 @@ export class App {
                     // Step 2: Check if the req path is case sensitive
                     if (URL_CASE_SENSITIVE_REGEX.test(req.path)) {
                         // Step 3: Check if the req path is in the whitelist
-                        const isWhitelisted = whitelistURLs.some((url) => req.path.startsWith(url))
+                        const isWhitelisted = isWhitelistedRequest(req.method, req.path)
                         if (isWhitelisted) {
                             next()
                         } else if (req.headers['x-request-from'] === 'internal') {

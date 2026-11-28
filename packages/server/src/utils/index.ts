@@ -468,6 +468,7 @@ type BuildFlowParams = {
     apiMessageId: string
     appDataSource: DataSource
     overrideConfig?: ICommonObject
+    fileOverrides?: ICommonObject
     apiOverrideStatus?: boolean
     nodeOverrides?: INodeOverrides
     availableVariables?: IVariable[]
@@ -500,6 +501,7 @@ export const buildFlow = async ({
     chatflowid,
     appDataSource,
     overrideConfig,
+    fileOverrides = {},
     apiOverrideStatus = false,
     nodeOverrides = {},
     availableVariables = [],
@@ -554,7 +556,7 @@ export const buildFlow = async ({
 
             // Only override the config if its status is true
             if (overrideConfig && apiOverrideStatus) {
-                flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides)
+                flowNodeData = replaceInputsWithConfig(flowNodeData, overrideConfig, nodeOverrides, variableOverrides, fileOverrides)
             }
 
             if (isUpsert) upsertHistory['flowData'] = saveUpsertFlowData(flowNodeData, upsertHistory)
@@ -1039,13 +1041,15 @@ export const resolveVariables = async (
  * @param {ICommonObject} overrideConfig
  * @param {INodeOverrides} nodeOverrides
  * @param {IVariableOverride[]} variableOverrides
+ * @param {ICommonObject} fileOverrides
  * @returns {INodeData}
  */
 export const replaceInputsWithConfig = (
     flowNodeData: INodeData,
     overrideConfig: ICommonObject,
     nodeOverrides: INodeOverrides,
-    variableOverrides: IVariableOverride[]
+    variableOverrides: IVariableOverride[],
+    fileOverrides: ICommonObject = {}
 ) => {
     const types = 'inputs'
 
@@ -1103,14 +1107,9 @@ export const replaceInputsWithConfig = (
                      */
                     continue
                 }
-            } else {
-                // Skip if it is an override "files" input, such as pdfFile, txtFile, etc
-                if (typeof overrideConfig[config] === 'string' && overrideConfig[config].includes('FILE-STORAGE::')) {
-                    // pass
-                } else if (!isParameterEnabled(flowNodeData.label, config)) {
-                    // Only proceed if the parameter is enabled
-                    continue
-                }
+            } else if (!isParameterEnabled(flowNodeData.label, config)) {
+                // Only proceed if the parameter is enabled
+                continue
             }
 
             let paramValue = inputsObj[config]
@@ -1150,6 +1149,11 @@ export const replaceInputsWithConfig = (
     const inputsObj = flowNodeData[types] ?? {}
 
     getParamValues(inputsObj)
+
+    // File references produced by the server's own upload handling, never taken from the request body
+    for (const fileInputField in fileOverrides) {
+        inputsObj[fileInputField] = fileOverrides[fileInputField]
+    }
 
     return flowNodeData
 }

@@ -139,12 +139,14 @@ Flowise has 3 different modules in a single mono repository.
 
 ## 🔒 Authentication
 
-To enable app level authentication, add `FLOWISE_USERNAME` and `FLOWISE_PASSWORD` to the `.env` file in `packages/server`:
+To set the app level credentials, add `FLOWISE_USERNAME` and `FLOWISE_PASSWORD` to the `.env` file in `packages/server`:
 
 ```
 FLOWISE_USERNAME=user
 FLOWISE_PASSWORD=1234
 ```
+
+If either variable is unset, Flowise generates a random username and password on first start and stores them in `app-credentials.json` (in `SECRETKEY_PATH`, or `~/.flowise` by default). The server logs the file's location; sign in to the UI with those credentials.
 
 ## 🌱 Env Variables
 

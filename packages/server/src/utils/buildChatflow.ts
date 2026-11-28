@@ -14,7 +14,8 @@ import {
     mapMimeTypeToInputField,
     mapExtToInputField,
     getFileFromUpload,
-    removeSpecificFileFromUpload
+    removeSpecificFileFromUpload,
+    isValidStoragePathSegment
 } from 'flowise-components'
 import { StatusCodes } from 'http-status-codes'
 import {
@@ -251,6 +252,8 @@ export const executeFlow = async ({
     const streaming = incomingInput.streaming ?? false
     const userMessageDateTime = new Date()
     const chatflowid = chatflow.id
+
+    validateChatId(chatId)
 
     /* Process file uploads from the chat
      * - Images
@@ -793,6 +796,16 @@ const checkIfStreamValid = async (
 }
 
 /**
+ * chatId is used as a folder name in file storage, so it must not contain path traversal
+ * @param {unknown} chatId
+ */
+const validateChatId = (chatId: unknown) => {
+    if (typeof chatId === 'string' && !isValidStoragePathSegment(chatId)) {
+        throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, `Invalid chatId`)
+    }
+}
+
+/**
  * Build/Data Preperation for execute function
  * @param {Request} req
  * @param {boolean} isInternal
@@ -814,6 +827,7 @@ export const utilBuildChatflow = async (req: Request, isInternal: boolean = fals
     const baseURL = `${httpProtocol}://${req.get('host')}`
     const incomingInput: IncomingInput = req.body || {} // Ensure incomingInput is never undefined
     const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
+    validateChatId(chatId)
     const files = (req.files as Express.Multer.File[]) || []
     const abortControllerId = `${chatflow.id}_${chatId}`
 

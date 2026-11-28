@@ -6,7 +6,8 @@ import {
     IDocument,
     mapExtToInputField,
     mapMimeTypeToInputField,
-    removeSpecificFileFromUpload
+    removeSpecificFileFromUpload,
+    isValidStoragePathSegment
 } from 'flowise-components'
 import { getRunningExpressApp } from './getRunningExpressApp'
 import { getErrorMessage } from '../errors/utils'
@@ -30,6 +31,10 @@ export const createFileAttachment = async (req: Request) => {
         throw new Error(
             'Params chatId is required! Please provide chatflowId and chatId in the URL: /api/v1/attachments/:chatflowId/:chatId'
         )
+    }
+
+    if (!isValidStoragePathSegment(chatflowid) || !isValidStoragePathSegment(chatId)) {
+        throw new Error('Invalid chatflowId or chatId')
     }
 
     // Find FileLoader node

@@ -12,8 +12,42 @@ import { Readable } from 'node:stream'
 import { getUserHome } from './utils'
 import sanitize from 'sanitize-filename'
 
+/**
+ * A storage path segment (chatflow id, chat id, folder name) must not be able to move the
+ * resulting location out of the folder it is joined onto.
+ */
+export const isValidStoragePathSegment = (segment: unknown): boolean => {
+    if (typeof segment !== 'string') return false
+    if (segment.includes('\0')) return false
+    if (path.posix.isAbsolute(segment) || path.win32.isAbsolute(segment)) return false
+    return !segment.split(/[\\/]+/).some((part) => part === '..')
+}
+
+const _validatePathSegments = (paths: unknown[]) => {
+    for (const segment of paths) {
+        if (!isValidStoragePathSegment(segment)) throw new Error(`Invalid file path`)
+    }
+}
+
+/**
+ * Resolve a location inside the local storage root. Callers must use the returned path for
+ * every subsequent filesystem operation instead of joining the segments again.
+ */
+const _resolveLocalStoragePath = (paths: string[], allowStorageRoot = true): string => {
+    _validatePathSegments(paths)
+    const storageRoot = path.resolve(getStoragePath())
+    const target = path.resolve(storageRoot, ...paths)
+    const relative = path.relative(storageRoot, target)
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+        throw new Error(`Invalid file path`)
+    }
+    if (!allowStorageRoot && relative === '') throw new Error(`Invalid file path`)
+    return target
+}
+
 export const addBase64FilesToStorage = async (fileBase64: string, chatflowid: string, fileNames: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments([chatflowid])
     if (storageType === 's3') {
         const { s3Client, Bucket } = getS3Config()
 
@@ -37,17 +71,16 @@ export const addBase64FilesToStorage = async (fileBase64: string, chatflowid: st
         fileNames.push(sanitizedFilename)
         return 'FILE-STORAGE::' + JSON.stringify(fileNames)
     } else {
-        const dir = path.join(getStoragePath(), chatflowid)
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true })
-        }
-
         const splitDataURI = fileBase64.split(',')
         const filename = splitDataURI.pop()?.split(':')[1] ?? ''
         const bf = Buffer.from(splitDataURI.pop() || '', 'base64')
         const sanitizedFilename = _sanitizeFilename(filename)
 
-        const filePath = path.join(dir, sanitizedFilename)
+        const dir = _resolveLocalStoragePath([chatflowid])
+        const filePath = _resolveLocalStoragePath([chatflowid, sanitizedFilename])
+        if (!fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true })
+        }
         fs.writeFileSync(filePath, bf)
         fileNames.push(sanitizedFilename)
         return 'FILE-STORAGE::' + JSON.stringify(fileNames)
@@ -56,6 +89,7 @@ export const addBase64FilesToStorage = async (fileBase64: string, chatflowid: st
 
 export const addArrayFilesToStorage = async (mime: string, bf: Buffer, fileName: string, fileNames: string[], ...paths: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
 
     const sanitizedFilename = _sanitizeFilename(fileName)
     if (storageType === 's3') {
@@ -77,11 +111,11 @@ export const addArrayFilesToStorage = async (mime: string, bf: Buffer, fileName:
         fileNames.push(sanitizedFilename)
         return 'FILE-STORAGE::' + JSON.stringify(fileNames)
     } else {
-        const dir = path.join(getStoragePath(), ...paths)
+        const dir = _resolveLocalStoragePath(paths)
+        const filePath = _resolveLocalStoragePath([...paths, sanitizedFilename])
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true })
         }
-        const filePath = path.join(dir, sanitizedFilename)
         fs.writeFileSync(filePath, bf)
         fileNames.push(sanitizedFilename)
         return 'FILE-STORAGE::' + JSON.stringify(fileNames)
@@ -90,6 +124,7 @@ export const addArrayFilesToStorage = async (mime: string, bf: Buffer, fileName:
 
 export const addSingleFileToStorage = async (mime: string, bf: Buffer, fileName: string, ...paths: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
     const sanitizedFilename = _sanitizeFilename(fileName)
 
     if (storageType === 's3') {
@@ -110,11 +145,11 @@ export const addSingleFileToStorage = async (mime: string, bf: Buffer, fileName:
         await s3Client.send(putObjCmd)
         return 'FILE-STORAGE::' + sanitizedFilename
     } else {
-        const dir = path.join(getStoragePath(), ...paths)
+        const dir = _resolveLocalStoragePath(paths)
+        const filePath = _resolveLocalStoragePath([...paths, sanitizedFilename])
         if (!fs.existsSync(dir)) {
             fs.mkdirSync(dir, { recursive: true })
         }
-        const filePath = path.join(dir, sanitizedFilename)
         fs.writeFileSync(filePath, bf)
         return 'FILE-STORAGE::' + sanitizedFilename
     }
@@ -153,6 +188,7 @@ export const getFileFromUpload = async (filePath: string): Promise<Buffer> => {
 
 export const getFileFromStorage = async (file: string, ...paths: string[]): Promise<Buffer> => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
     const sanitizedFilename = _sanitizeFilename(file)
 
     if (storageType === 's3') {
@@ -180,7 +216,7 @@ export const getFileFromStorage = async (file: string, ...paths: string[]): Prom
         const buffer = Buffer.concat(response.Body.toArray())
         return buffer
     } else {
-        const fileInStorage = path.join(getStoragePath(), ...paths, sanitizedFilename)
+        const fileInStorage = _resolveLocalStoragePath([...paths, sanitizedFilename])
         return fs.readFileSync(fileInStorage)
     }
 }
@@ -201,6 +237,7 @@ export const getStorageType = (): string => {
 
 export const removeFilesFromStorage = async (...paths: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
     if (storageType === 's3') {
         let Key = paths.reduce((acc, cur) => acc + '/' + cur, '')
         // remove the first '/' if it exists
@@ -209,7 +246,7 @@ export const removeFilesFromStorage = async (...paths: string[]) => {
         }
         await _deleteS3Folder(Key)
     } else {
-        const directory = path.join(getStoragePath(), ...paths)
+        const directory = _resolveLocalStoragePath(paths, false)
         _deleteLocalFolderRecursive(directory)
     }
 }
@@ -230,6 +267,7 @@ export const removeSpecificFileFromUpload = async (filePath: string) => {
 
 export const removeSpecificFileFromStorage = async (...paths: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
     if (storageType === 's3') {
         let Key = paths.reduce((acc, cur) => acc + '/' + cur, '')
         // remove the first '/' if it exists
@@ -243,13 +281,14 @@ export const removeSpecificFileFromStorage = async (...paths: string[]) => {
             const sanitizedFilename = _sanitizeFilename(fileName)
             paths.push(sanitizedFilename)
         }
-        const file = path.join(getStoragePath(), ...paths)
+        const file = _resolveLocalStoragePath(paths, false)
         fs.unlinkSync(file)
     }
 }
 
 export const removeFolderFromStorage = async (...paths: string[]) => {
     const storageType = getStorageType()
+    _validatePathSegments(paths)
     if (storageType === 's3') {
         let Key = paths.reduce((acc, cur) => acc + '/' + cur, '')
         // remove the first '/' if it exists
@@ -258,7 +297,7 @@ export const removeFolderFromStorage = async (...paths: string[]) => {
         }
         await _deleteS3Folder(Key)
     } else {
-        const directory = path.join(getStoragePath(), ...paths)
+        const directory = _resolveLocalStoragePath(paths, false)
         _deleteLocalFolderRecursive(directory, true)
     }
 }
@@ -340,6 +379,7 @@ export const streamStorageFile = async (
     fileName: string
 ): Promise<fs.ReadStream | Buffer | undefined> => {
     const storageType = getStorageType()
+    _validatePathSegments([chatflowId, chatId])
     const sanitizedFilename = sanitize(fileName)
     if (storageType === 's3') {
         const { s3Client, Bucket } = getS3Config()
@@ -356,13 +396,7 @@ export const streamStorageFile = async (
             return Buffer.from(blob)
         }
     } else {
-        const filePath = path.join(getStoragePath(), chatflowId, chatId, sanitizedFilename)
-        //raise error if file path is not absolute
-        if (!path.isAbsolute(filePath)) throw new Error(`Invalid file path`)
-        //raise error if file path contains '..'
-        if (filePath.includes('..')) throw new Error(`Invalid file path`)
-        //only return from the storage folder
-        if (!filePath.startsWith(getStoragePath())) throw new Error(`Invalid file path`)
+        const filePath = _resolveLocalStoragePath([chatflowId, chatId, sanitizedFilename], false)
 
         if (fs.existsSync(filePath)) {
             return fs.createReadStream(filePath)

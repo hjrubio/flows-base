@@ -1,18 +1,7 @@
-import type { PyodideInterface } from 'pyodide'
-import * as path from 'path'
-import { getUserHome } from '../../../src/utils'
+import { PythonSandbox } from '../../../src/pythonSandbox'
 
-let pyodideInstance: PyodideInterface | undefined
-
-export async function LoadPyodide(): Promise<PyodideInterface> {
-    if (pyodideInstance === undefined) {
-        const { loadPyodide } = await import('pyodide')
-        const obj: any = { packageCacheDir: path.join(getUserHome(), '.flowise', 'pyodideCacheDir') }
-        pyodideInstance = await loadPyodide(obj)
-        await pyodideInstance.loadPackage(['pandas', 'numpy'])
-    }
-
-    return pyodideInstance
+export function CreatePythonSandbox(): Promise<PythonSandbox> {
+    return PythonSandbox.create(['pandas', 'numpy'])
 }
 
 export const systemPrompt = `You are working with a pandas dataframe in Python. The name of the dataframe is df.

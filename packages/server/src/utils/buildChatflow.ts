@@ -56,6 +56,7 @@ import {
     getAPIOverrideConfig
 } from '../utils'
 import { validateChatflowAPIKey } from './validateKey'
+import { validateChatId } from './validateChatId'
 import logger from './logger'
 import { utilAddChatMessage } from './addChatMesage'
 import { buildAgentGraph } from './buildAgentGraph'
@@ -237,6 +238,8 @@ export const executeFlow = async ({
     files,
     signal
 }: IExecuteFlowParams) => {
+    chatId = validateChatId(chatId)
+
     // Ensure incomingInput has all required properties with default values
     incomingInput = {
         history: [],
@@ -813,7 +816,7 @@ export const utilBuildChatflow = async (req: Request, isInternal: boolean = fals
     const httpProtocol = req.get('x-forwarded-proto') || req.protocol
     const baseURL = `${httpProtocol}://${req.get('host')}`
     const incomingInput: IncomingInput = req.body || {} // Ensure incomingInput is never undefined
-    const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
+    const chatId = validateChatId(incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4())
     const files = (req.files as Express.Multer.File[]) || []
     const abortControllerId = `${chatflow.id}_${chatId}`
 

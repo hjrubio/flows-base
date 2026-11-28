@@ -5,7 +5,7 @@ import { LLMChain } from 'langchain/chains'
 import { ICommonObject, INode, INodeData, INodeParams, IServerSideEventStreamer, PromptTemplate } from '../../../src/Interface'
 import { getBaseClasses, getCredentialData, getCredentialParam } from '../../../src/utils'
 import { ConsoleCallbackHandler, CustomChainHandler, additionalCallbacks } from '../../../src/handler'
-import { LoadPyodide, finalSystemPrompt, systemPrompt } from './core'
+import { CreatePythonSandbox, finalSystemPrompt, systemPrompt } from './core'
 import { checkInputs, Moderation } from '../../moderation/Moderation'
 import { formatResponse } from '../../outputparsers/OutputParserHelpers'
 
@@ -131,13 +131,16 @@ class Airtable_Agents implements INode {
         const loggerHandler = new ConsoleCallbackHandler(options.logger)
         const callbacks = await additionalCallbacks(nodeData, options)
 
-        const pyodide = await LoadPyodide()
+        const sandbox = await CreatePythonSandbox()
 
-        // First load the csv file and get the dataframe dictionary of column types
-        // For example using titanic.csv: {'PassengerId': 'int64', 'Survived': 'int64', 'Pclass': 'int64', 'Name': 'object', 'Sex': 'object', 'Age': 'float64', 'SibSp': 'int64', 'Parch': 'int64', 'Ticket': 'object', 'Fare': 'float64', 'Cabin': 'object', 'Embarked': 'object'}
-        let dataframeColDict = ''
+        let pythonCode = ''
+        let finalResult = ''
         try {
-            const code = `import pandas as pd
+            // First load the csv file and get the dataframe dictionary of column types
+            // For example using titanic.csv: {'PassengerId': 'int64', 'Survived': 'int64', 'Pclass': 'int64', 'Name': 'object', 'Sex': 'object', 'Age': 'float64', 'SibSp': 'int64', 'Parch': 'int64', 'Ticket': 'object', 'Fare': 'float64', 'Cabin': 'object', 'Embarked': 'object'}
+            let dataframeColDict = ''
+            try {
+                const code = `import pandas as pd
 import base64
 import json
 
@@ -151,40 +154,41 @@ df = pd.DataFrame(json_data)
 my_dict = df.dtypes.astype(str).to_dict()
 print(my_dict)
 json.dumps(my_dict)`
-            dataframeColDict = await pyodide.runPythonAsync(code)
-        } catch (error) {
-            throw new Error(error)
-        }
-
-        // Then tell GPT to come out with ONLY python code
-        // For example: len(df), df[df['SibSp'] > 3]['PassengerId'].count()
-        let pythonCode = ''
-        if (dataframeColDict) {
-            const chain = new LLMChain({
-                llm: model,
-                prompt: PromptTemplate.fromTemplate(systemPrompt),
-                verbose: process.env.DEBUG === 'true'
-            })
-            const inputs = {
-                dict: dataframeColDict,
-                question: input
-            }
-            const res = await chain.call(inputs, [loggerHandler, ...callbacks])
-            pythonCode = res?.text
-            // Regex to get rid of markdown code blocks syntax
-            pythonCode = pythonCode.replace(/^```[a-z]+\n|\n```$/gm, '')
-        }
-
-        // Then run the code using Pyodide
-        let finalResult = ''
-        if (pythonCode) {
-            try {
-                const code = `import pandas as pd\n${pythonCode}`
-                // TODO: get print console output
-                finalResult = await pyodide.runPythonAsync(code)
+                dataframeColDict = await sandbox.run(code)
             } catch (error) {
-                throw new Error(`Sorry, I'm unable to find answer for question: "${input}" using follwoing code: "${pythonCode}"`)
+                throw new Error(error)
             }
+
+            // Then tell GPT to come out with ONLY python code
+            // For example: len(df), df[df['SibSp'] > 3]['PassengerId'].count()
+            if (dataframeColDict) {
+                const chain = new LLMChain({
+                    llm: model,
+                    prompt: PromptTemplate.fromTemplate(systemPrompt),
+                    verbose: process.env.DEBUG === 'true'
+                })
+                const inputs = {
+                    dict: dataframeColDict,
+                    question: input
+                }
+                const res = await chain.call(inputs, [loggerHandler, ...callbacks])
+                pythonCode = res?.text
+                // Regex to get rid of markdown code blocks syntax
+                pythonCode = pythonCode.replace(/^```[a-z]+\n|\n```$/gm, '')
+            }
+
+            // Then run the code in the Python sandbox
+            if (pythonCode) {
+                try {
+                    const code = `import pandas as pd\n${pythonCode}`
+                    // TODO: get print console output
+                    finalResult = await sandbox.run(code)
+                } catch (error) {
+                    throw new Error(`Sorry, I'm unable to find answer for question: "${input}" using follwoing code: "${pythonCode}"`)
+                }
+            }
+        } finally {
+            sandbox.dispose()
         }
 
         // Finally, return a complete answer

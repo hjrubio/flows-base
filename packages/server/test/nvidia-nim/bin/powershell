@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+/**
+ * Stand-in for the powershell invocations in NimContainerManager.setLocalNimCache
+ * and detectNGCApiKey. Returns a cache directory and no NGC key.
+ */
+const joined = process.argv.slice(2).join(' ')
+
+if (joined.includes('LOCAL_NIM_CACHE')) {
+    process.stdout.write((process.env.NIM_TEST_CACHE_DIR || '') + '\n')
+    process.exit(0)
+}
+
+process.stdout.write('\n')
+process.exit(0)

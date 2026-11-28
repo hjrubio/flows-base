@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+/**
+ * Stand-in for cmd.exe. Node's execSync uses cmd.exe when process.platform is
+ * win32, which is the branch NimContainerManager.setLocalNimCache takes.
+ * The only commands that library runs through it are the powershell echoes.
+ */
+const command = process.argv.slice(2).join(' ')
+
+if (command.includes('LOCAL_NIM_CACHE')) {
+    process.stdout.write((process.env.NIM_TEST_CACHE_DIR || '') + '\n')
+    process.exit(0)
+}
+
+process.stdout.write('\n')
+process.exit(0)

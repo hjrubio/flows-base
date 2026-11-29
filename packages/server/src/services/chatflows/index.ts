@@ -11,7 +11,7 @@ import documentStoreService from '../../services/documentstore'
 import { constructGraphs, getAppVersion, getEndingNodes, getTelemetryFlowObj, isFlowValidForStream } from '../../utils'
 import { containsBase64File, updateFlowDataWithFilePaths } from '../../utils/fileRepository'
 import { getRunningExpressApp } from '../../utils/getRunningExpressApp'
-import { utilGetUploadsConfig } from '../../utils/getUploadsConfig'
+import { getUploadsConfigFromChatflow, utilGetUploadsConfig } from '../../utils/getUploadsConfig'
 import logger from '../../utils/logger'
 import { FLOWISE_METRIC_COUNTERS, FLOWISE_COUNTER_STATUS } from '../../Interface.Metrics'
 import { QueryRunner } from 'typeorm'
@@ -285,6 +285,26 @@ const updateChatflow = async (chatflow: ChatFlow, updateChatFlow: ChatFlow): Pro
     }
 }
 
+// chatbotConfig keys that are only consumed server-side and must never be sent to unauthenticated clients
+const SERVER_ONLY_CHATBOT_CONFIG_KEYS = ['postProcessing', 'allowedOrigins', 'allowedOriginsError']
+
+const stripServerOnlyChatbotConfig = (parsedConfig: Record<string, any>): Record<string, any> => {
+    const publicConfig = { ...parsedConfig }
+    for (const key of SERVER_ONLY_CHATBOT_CONFIG_KEYS) {
+        delete publicConfig[key]
+    }
+    return publicConfig
+}
+
+const toPublicChatbotConfigString = (chatbotConfig?: string): string | undefined => {
+    if (!chatbotConfig) return chatbotConfig
+    try {
+        return JSON.stringify(stripServerOnlyChatbotConfig(JSON.parse(chatbotConfig)))
+    } catch (e) {
+        return undefined
+    }
+}
+
 // Get specific chatflow via id (PUBLIC endpoint, used when sharing chatbot link)
 const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
     try {
@@ -293,7 +313,7 @@ const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
             id: chatflowId
         })
         if (dbResponse && dbResponse.isPublic) {
-            return dbResponse
+            return { ...dbResponse, chatbotConfig: toPublicChatbotConfigString(dbResponse.chatbotConfig) }
         } else if (dbResponse && !dbResponse.isPublic) {
             throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
         }
@@ -311,7 +331,7 @@ const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
 }
 
 // Get specific chatflow chatbotConfig via id (PUBLIC endpoint, used to retrieve config for embedded chat)
-// Safe as public endpoint as chatbotConfig doesn't contain sensitive credential
+// Only published (isPublic) chatflows are served, and server-only keys are removed from the response
 const getSinglePublicChatbotConfig = async (chatflowId: string): Promise<any> => {
     try {
         const appServer = getRunningExpressApp()
@@ -321,19 +341,30 @@ const getSinglePublicChatbotConfig = async (chatflowId: string): Promise<any> =>
         if (!dbResponse) {
             throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowId} not found`)
         }
-        const uploadsConfig = await utilGetUploadsConfig(chatflowId)
+        if (dbResponse.isPublic !== true) {
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
+        }
+        // computed from the same row that passed the isPublic check, not from a second lookup
+        const uploadsConfig = getUploadsConfigFromChatflow(dbResponse)
         // even if chatbotConfig is not set but uploads are enabled
         // send uploadsConfig to the chatbot
         if (dbResponse.chatbotConfig || uploadsConfig) {
+            let parsedConfig: Record<string, any> = {}
             try {
-                const parsedConfig = dbResponse.chatbotConfig ? JSON.parse(dbResponse.chatbotConfig) : {}
-                return { ...parsedConfig, uploads: uploadsConfig }
+                parsedConfig = dbResponse.chatbotConfig ? JSON.parse(dbResponse.chatbotConfig) : {}
             } catch (e) {
                 throw new InternalFlowiseError(StatusCodes.INTERNAL_SERVER_ERROR, `Error parsing Chatbot Config for Chatflow ${chatflowId}`)
             }
+            return { ...stripServerOnlyChatbotConfig(parsedConfig), uploads: uploadsConfig }
         }
         return 'OK'
     } catch (error) {
+        if (
+            error instanceof InternalFlowiseError &&
+            (error.statusCode === StatusCodes.UNAUTHORIZED || error.statusCode === StatusCodes.NOT_FOUND)
+        ) {
+            throw error
+        }
         throw new InternalFlowiseError(
             StatusCodes.INTERNAL_SERVER_ERROR,
             `Error: chatflowsService.getSinglePublicChatbotConfig - ${getErrorMessage(error)}`

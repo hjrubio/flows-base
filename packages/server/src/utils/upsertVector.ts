@@ -22,6 +22,7 @@ import {
     getAPIOverrideConfig
 } from '../utils'
 import { validateChatflowAPIKey } from './validateKey'
+import { isSafeStoragePathSegment } from './chatflowAccess'
 import { IncomingInput, INodeDirectedGraph, IReactFlowObject, ChatType, IExecuteFlowParams, MODE } from '../Interface'
 import { ChatFlow } from '../database/entities/ChatFlow'
 import { getRunningExpressApp } from '../utils/getRunningExpressApp'
@@ -201,18 +202,24 @@ export const executeUpsert = async ({
  * Upsert documents
  * @param {Request} req
  * @param {boolean} isInternal
+ * @param {ChatFlow} authorizedChatflow chatflow already authorized for this request; required for external requests
  */
-export const upsertVector = async (req: Request, isInternal: boolean = false) => {
+export const upsertVector = async (req: Request, isInternal: boolean = false, authorizedChatflow?: ChatFlow) => {
     const appServer = getRunningExpressApp()
     try {
-        const chatflowid = req.params.id
-
-        // Check if chatflow exists
-        const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
-            id: chatflowid
-        })
-        if (!chatflow) {
-            throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+        let chatflow: ChatFlow | null
+        if (authorizedChatflow) {
+            chatflow = authorizedChatflow
+        } else if (isInternal) {
+            const chatflowid = req.params.id
+            chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
+                id: chatflowid
+            })
+            if (!chatflow) {
+                throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+            }
+        } else {
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
         }
 
         const httpProtocol = req.get('x-forwarded-proto') || req.protocol
@@ -226,6 +233,11 @@ export const upsertVector = async (req: Request, isInternal: boolean = false) =>
             if (!isKeyValidated) {
                 throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
             }
+        }
+
+        // chatId is used as a storage folder under the chatflow
+        if (!isSafeStoragePathSegment(chatId)) {
+            throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, `Invalid chatId`)
         }
 
         const executeData: IExecuteFlowParams = {

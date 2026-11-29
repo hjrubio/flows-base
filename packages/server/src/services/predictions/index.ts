@@ -3,10 +3,11 @@ import { StatusCodes } from 'http-status-codes'
 import { utilBuildChatflow } from '../../utils/buildChatflow'
 import { InternalFlowiseError } from '../../errors/internalFlowiseError'
 import { getErrorMessage } from '../../errors/utils'
+import { ChatFlow } from '../../database/entities/ChatFlow'
 
-const buildChatflow = async (fullRequest: Request) => {
+const buildChatflow = async (fullRequest: Request, chatflow?: ChatFlow) => {
     try {
-        const dbResponse = await utilBuildChatflow(fullRequest)
+        const dbResponse = await utilBuildChatflow(fullRequest, false, chatflow)
         return dbResponse
     } catch (error) {
         throw new InternalFlowiseError(

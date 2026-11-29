@@ -201,16 +201,19 @@ export const executeUpsert = async ({
  * Upsert documents
  * @param {Request} req
  * @param {boolean} isInternal
+ * @param {ChatFlow} authorizedChatflow chatflow already loaded and authorized for this request; it is executed as is
  */
-export const upsertVector = async (req: Request, isInternal: boolean = false) => {
+export const upsertVector = async (req: Request, isInternal: boolean = false, authorizedChatflow?: ChatFlow) => {
     const appServer = getRunningExpressApp()
     try {
         const chatflowid = req.params.id
 
         // Check if chatflow exists
-        const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
-            id: chatflowid
-        })
+        const chatflow =
+            authorizedChatflow ??
+            (await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
+                id: chatflowid
+            }))
         if (!chatflow) {
             throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
         }

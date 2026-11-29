@@ -796,15 +796,18 @@ const checkIfStreamValid = async (
  * Build/Data Preperation for execute function
  * @param {Request} req
  * @param {boolean} isInternal
+ * @param {ChatFlow} authorizedChatflow chatflow already loaded and authorized for this request; it is executed as is
  */
-export const utilBuildChatflow = async (req: Request, isInternal: boolean = false): Promise<any> => {
+export const utilBuildChatflow = async (req: Request, isInternal: boolean = false, authorizedChatflow?: ChatFlow): Promise<any> => {
     const appServer = getRunningExpressApp()
     const chatflowid = req.params.id
 
     // Check if chatflow exists
-    const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
-        id: chatflowid
-    })
+    const chatflow =
+        authorizedChatflow ??
+        (await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
+            id: chatflowid
+        }))
     if (!chatflow) {
         throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
     }

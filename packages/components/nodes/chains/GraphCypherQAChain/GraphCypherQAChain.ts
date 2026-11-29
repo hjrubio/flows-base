@@ -6,6 +6,131 @@ import { ConsoleCallbackHandler, CustomChainHandler, additionalCallbacks } from 
 import { ConsoleCallbackHandler as LCConsoleCallbackHandler } from '@langchain/core/tracers/console'
 import { checkInputs, Moderation, streamResponse } from '../../moderation/Moderation'
 import { formatResponse } from '../../outputparsers/OutputParserHelpers'
+import { Neo4jGraph } from '@langchain/community/graphs/neo4j_graph'
+import { routing } from 'neo4j-driver'
+
+const READ_QUERY_START_KEYWORDS = new Set(['MATCH', 'OPTIONAL', 'WITH', 'UNWIND', 'RETURN'])
+
+const FORBIDDEN_KEYWORDS = new Set([
+    'CREATE',
+    'INSERT',
+    'MERGE',
+    'SET',
+    'REMOVE',
+    'DELETE',
+    'DETACH',
+    'DROP',
+    'FOREACH',
+    'LOAD',
+    'CALL',
+    'USE',
+    'SHOW',
+    'TERMINATE',
+    'GRANT',
+    'DENY',
+    'REVOKE',
+    'ALTER',
+    'RENAME'
+])
+
+// Line comments end at any character that could be treated as a line break, so
+// that text after it is still checked rather than skipped as part of the comment.
+const LINE_BREAKS = new Set(['\n', '\r', '\u000B', '\u000C', '\u0085', '\u2028', '\u2029'])
+const WORD = /[A-Za-z0-9_]+/y
+
+type CypherToken = { kind: 'word' | 'symbol' | 'quoted'; value: string }
+
+const rejectGeneratedCypher = (reason: string): never => {
+    throw new Error(`Generated Cypher was not executed: ${reason}. Only a single read query is allowed.`)
+}
+
+function tokenizeCypher(statement: string): CypherToken[] {
+    const tokens: CypherToken[] = []
+    let i = 0
+    while (i < statement.length) {
+        const char = statement[i]
+        if (char === ' ' || char === '\t' || char === '\n' || char === '\r') {
+            i++
+        } else if (statement.startsWith('//', i)) {
+            i += 2
+            while (i < statement.length && !LINE_BREAKS.has(statement[i])) i++
+        } else if (statement.startsWith('/*', i)) {
+            const end = statement.indexOf('*/', i + 2)
+            if (end === -1) rejectGeneratedCypher('unterminated comment')
+            i = end + 2
+        } else if (char === "'" || char === '"') {
+            let j = i + 1
+            while (j < statement.length && statement[j] !== char) {
+                j += statement[j] === '\\' ? 2 : 1
+            }
+            if (j >= statement.length) rejectGeneratedCypher('unterminated string literal')
+            tokens.push({ kind: 'quoted', value: '' })
+            i = j + 1
+        } else if (char === '`') {
+            let j = i + 1
+            for (;;) {
+                const end = statement.indexOf('`', j)
+                if (end === -1) rejectGeneratedCypher('unterminated quoted identifier')
+                if (statement[end + 1] === '`') {
+                    j = end + 2
+                    continue
+                }
+                j = end
+                break
+            }
+            tokens.push({ kind: 'quoted', value: '' })
+            i = j + 1
+        } else if (char.charCodeAt(0) > 0x7e || char.charCodeAt(0) < 0x20) {
+            rejectGeneratedCypher('unexpected character outside a literal')
+        } else {
+            WORD.lastIndex = i
+            const word = WORD.exec(statement)
+            if (word) {
+                tokens.push({ kind: 'word', value: word[0].toUpperCase() })
+                i += word[0].length
+            } else {
+                tokens.push({ kind: 'symbol', value: char })
+                i++
+            }
+        }
+    }
+    return tokens
+}
+
+function assertSingleReadCypher(statement: string): void {
+    const tokens = tokenizeCypher(statement)
+    const separator = tokens.findIndex((token) => token.kind === 'symbol' && token.value === ';')
+    if (separator !== -1 && separator !== tokens.length - 1) {
+        rejectGeneratedCypher('more than one statement')
+    }
+    const first = tokens[0]
+    if (!first || first.kind !== 'word' || !READ_QUERY_START_KEYWORDS.has(first.value)) {
+        rejectGeneratedCypher('statement does not start with a read clause')
+    }
+    tokens.forEach((token, index) => {
+        const previous = tokens[index - 1]
+        const isPropertyKey = previous?.kind === 'symbol' && previous.value === '.'
+        if (token.kind === 'word' && !isPropertyKey && FORBIDDEN_KEYWORDS.has(token.value)) {
+            rejectGeneratedCypher(`${token.value} is not allowed`)
+        }
+    })
+}
+
+/**
+ * Generated Cypher is only sent after it passes assertSingleReadCypher, and it is
+ * run in a read transaction so the server also refuses writes. The statement that
+ * is checked is the exact statement that is executed.
+ */
+function readOnlyGraph(graph: Neo4jGraph): Neo4jGraph {
+    const guarded: Neo4jGraph = Object.create(graph)
+    guarded.query = async (query: string, params: Record<string, any> = {}) => {
+        // The library keeps a fence's language tag when it extracts the statement.
+        const statement = query.replace(/^\s*cypher\s+/i, '')
+        assertSingleReadCypher(statement)
+        return graph.query(statement, params, routing.READ)
+    }
+    return guarded
+}
 
 class GraphCypherQA_Chain implements INode {
     label: string
@@ -117,6 +242,10 @@ class GraphCypherQA_Chain implements INode {
             throw new Error('Language Model is required')
         }
 
+        if (!graph) {
+            throw new Error('Neo4j Graph is required')
+        }
+
         // Handle prompt values if they exist
         let cypherPromptTemplate: PromptTemplate | FewShotPromptTemplate | undefined
         let qaPromptTemplate: PromptTemplate | undefined
@@ -163,7 +292,7 @@ class GraphCypherQA_Chain implements INode {
 
         const fromLLMInput: FromLLMInput = {
             llm: model,
-            graph,
+            graph: readOnlyGraph(graph),
             returnDirect
         }
 

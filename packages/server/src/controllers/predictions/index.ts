@@ -9,6 +9,7 @@ import { getRunningExpressApp } from '../../utils/getRunningExpressApp'
 import { v4 as uuidv4 } from 'uuid'
 import { getErrorMessage } from '../../errors/utils'
 import { MODE } from '../../Interface'
+import { getAuthorizedChatflow } from '../../middlewares/authorizeChatflow'
 
 // Send input message and get prediction result (External)
 const createPrediction = async (req: Request, res: Response, next: NextFunction) => {
@@ -25,10 +26,7 @@ const createPrediction = async (req: Request, res: Response, next: NextFunction)
                 `Error: predictionsController.createPrediction - body not provided!`
             )
         }
-        const chatflow = await chatflowsService.getChatflowById(req.params.id)
-        if (!chatflow) {
-            throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${req.params.id} not found`)
-        }
+        const chatflow = getAuthorizedChatflow(res)
         let isDomainAllowed = true
         let unauthorizedOriginError = 'This site is not allowed to access this chatbot'
         logger.info(`[server]: Request originated from ${req.headers.origin || 'UNKNOWN ORIGIN'}`)
@@ -74,7 +72,7 @@ const createPrediction = async (req: Request, res: Response, next: NextFunction)
                         getRunningExpressApp().redisSubscriber.subscribe(chatId)
                     }
 
-                    const apiResponse = await predictionsServices.buildChatflow(req)
+                    const apiResponse = await predictionsServices.buildChatflow(req, chatflow)
                     sseStreamer.streamMetadataEvent(apiResponse.chatId, apiResponse)
                 } catch (error) {
                     if (chatId) {
@@ -85,7 +83,7 @@ const createPrediction = async (req: Request, res: Response, next: NextFunction)
                     sseStreamer.removeClient(chatId)
                 }
             } else {
-                const apiResponse = await predictionsServices.buildChatflow(req)
+                const apiResponse = await predictionsServices.buildChatflow(req, chatflow)
                 return res.json(apiResponse)
             }
         } else {

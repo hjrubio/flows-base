@@ -1,5 +1,6 @@
 import express from 'express'
 import vectorsController from '../../controllers/vectors'
+import { authorizeChatflowExecution } from '../../middlewares/authorizeChatflow'
 import { getMulterStorage } from '../../utils'
 
 const router = express.Router()
@@ -7,6 +8,7 @@ const router = express.Router()
 // CREATE
 router.post(
     ['/upsert/', '/upsert/:id'],
+    authorizeChatflowExecution,
     getMulterStorage().array('files'),
     vectorsController.getRateLimiterMiddleware,
     vectorsController.upsertVectorMiddleware

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express'
 import vectorsService from '../../services/vectors'
 import { RateLimiterManager } from '../../utils/rateLimit'
+import { getAuthorizedChatflow } from '../../middlewares/authorizeChatflow'
 
 const getRateLimiterMiddleware = async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -12,7 +13,7 @@ const getRateLimiterMiddleware = async (req: Request, res: Response, next: NextF
 
 const upsertVectorMiddleware = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const apiResponse = await vectorsService.upsertVectorMiddleware(req)
+        const apiResponse = await vectorsService.upsertVectorMiddleware(req, false, getAuthorizedChatflow(res))
         return res.json(apiResponse)
     } catch (error) {
         next(error)

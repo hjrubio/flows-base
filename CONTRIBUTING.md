@@ -124,7 +124,7 @@ Flowise support different environment variables to configure your instance. You 
 | ---------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------- |
 | PORT                         | The HTTP port Flowise runs on                                                    | Number                                           | 3000                                |
 | CORS_ORIGINS                 | The allowed origins for all cross-origin HTTP calls                              | String                                           |                                     |
-| IFRAME_ORIGINS               | The allowed origins for iframe src embedding                                     | String                                           |                                     |
+| IFRAME_ORIGINS               | The allowed origins for iframe src embedding, or `self` / `none`. `*` is ignored | String                                           | `self`                              |
 | FLOWISE_USERNAME             | Username to login                                                                | String                                           |                                     |
 | FLOWISE_PASSWORD             | Password to login                                                                | String                                           |                                     |
 | FLOWISE_FILE_SIZE_LIMIT      | Upload File Size Limit                                                           | String                                           | 50mb                                |

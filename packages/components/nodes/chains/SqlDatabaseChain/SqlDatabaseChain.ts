@@ -1,7 +1,10 @@
 import { DataSourceOptions } from 'typeorm/data-source'
 import { DataSource } from 'typeorm'
 import { BaseLanguageModel } from '@langchain/core/language_models/base'
+import { CallbackManagerForChainRun } from '@langchain/core/callbacks/manager'
 import { PromptTemplate, PromptTemplateInput } from '@langchain/core/prompts'
+import { ChainValues } from '@langchain/core/utils/types'
+import { LLMChain } from 'langchain/chains'
 import { SqlDatabaseChain, SqlDatabaseChainInput, DEFAULT_SQL_DATABASE_PROMPT } from 'langchain/chains/sql_db'
 import { SqlDatabase } from 'langchain/sql_db'
 import { ICommonObject, INode, INodeData, INodeParams, IServerSideEventStreamer } from '../../../src/Interface'
@@ -9,8 +12,14 @@ import { ConsoleCallbackHandler, CustomChainHandler, additionalCallbacks } from 
 import { getBaseClasses, getInputVariables, transformBracesWithColon } from '../../../src/utils'
 import { checkInputs, Moderation, streamResponse } from '../../moderation/Moderation'
 import { formatResponse } from '../../outputparsers/OutputParserHelpers'
+import { assertReadOnlySelect } from './sqlGuard'
 
 type DatabaseType = 'sqlite' | 'postgres' | 'mssql' | 'mysql'
+
+const DATABASE_TYPES: DatabaseType[] = ['sqlite', 'postgres', 'mssql', 'mysql']
+
+// sqlite3 OPEN_READONLY
+const SQLITE_OPEN_READONLY = 0x00000001
 
 class SqlDatabaseChain_Chains implements INode {
     label: string
@@ -223,7 +232,8 @@ const getSQLDBChain = async (
         databaseType === 'sqlite'
             ? {
                   type: databaseType,
-                  database: url
+                  database: url,
+                  flags: SQLITE_OPEN_READONLY
               }
             : ({
                   type: databaseType,
@@ -254,8 +264,119 @@ const getSQLDBChain = async (
         obj.prompt = new PromptTemplate(options)
     }
 
-    const chain = new SqlDatabaseChain(obj)
+    const chain = new ReadOnlySqlDatabaseChain(obj)
     return chain
+}
+
+const getAllowedTables = (database: SqlDatabase): string[] => {
+    let tables = database.allTables.map((table) => table.tableName)
+    if (database.includesTables.length > 0) tables = tables.filter((table) => database.includesTables.includes(table))
+    if (database.ignoreTables.length > 0) tables = tables.filter((table) => !database.ignoreTables.includes(table))
+    return tables
+}
+
+const getDefaultSchema = (databaseType: DatabaseType, options: DataSourceOptions): string | undefined => {
+    const { schema, database } = options as { schema?: string; database?: string }
+    switch (databaseType) {
+        case 'sqlite':
+            return 'main'
+        case 'postgres':
+            return schema ?? 'public'
+        case 'mssql':
+            return schema ?? 'dbo'
+        case 'mysql':
+            return database
+    }
+}
+
+const runReadOnlyQuery = async (dataSource: DataSource, sql: string): Promise<any> => {
+    // sqlite connections are opened with SQLITE_OPEN_READONLY in getSQLDBChain.
+    if (dataSource.options.type === 'sqlite') return dataSource.query(sql)
+
+    const queryRunner = dataSource.createQueryRunner()
+    try {
+        await queryRunner.connect()
+        // MySQL applies SET TRANSACTION to the next transaction; Postgres to the current one.
+        if (dataSource.options.type === 'mysql') await queryRunner.query('SET TRANSACTION READ ONLY')
+        await queryRunner.startTransaction()
+        if (dataSource.options.type === 'postgres') await queryRunner.query('SET TRANSACTION READ ONLY')
+        return await queryRunner.query(sql)
+    } finally {
+        try {
+            if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction()
+        } finally {
+            await queryRunner.release()
+        }
+    }
+}
+
+/**
+ * Generates the SQL statement once, rejects it unless it is a single read-only SELECT
+ * over the tables shown to the model, and runs exactly that statement without allowing
+ * writes.
+ */
+class ReadOnlySqlDatabaseChain extends SqlDatabaseChain {
+    async _call(values: ChainValues, runManager?: CallbackManagerForChainRun): Promise<ChainValues> {
+        const llmChain = new LLMChain({
+            prompt: this.prompt,
+            llm: this.llm,
+            outputKey: this.outputKey,
+            memory: this.memory
+        })
+        if (!(this.inputKey in values)) {
+            throw new Error(`Question key ${this.inputKey} not found.`)
+        }
+
+        const databaseType = this.database.appDataSourceOptions.type as DatabaseType
+        if (!DATABASE_TYPES.includes(databaseType)) {
+            throw new Error(`Unsupported database type: ${databaseType}`)
+        }
+
+        let allowedTables = getAllowedTables(this.database)
+        const requestedTables = (values.table_names_to_use as string[] | undefined)?.filter((table) => allowedTables.includes(table))
+        if (requestedTables && requestedTables.length > 0) allowedTables = requestedTables
+
+        const question = values[this.inputKey]
+        let inputText = `${question}\nSQLQuery:`
+        const tableInfo = await this.database.getTableInfo(requestedTables)
+        const llmInputs = {
+            input: inputText,
+            top_k: this.topK,
+            dialect: databaseType,
+            table_info: tableInfo,
+            stop: ['\nSQLResult:']
+        }
+        await (this as any).verifyNumberOfTokens(inputText, tableInfo)
+        const sqlCommand: string = await llmChain.predict(llmInputs, runManager?.getChild('sql_generation'))
+
+        assertReadOnlySelect(sqlCommand, {
+            dialect: databaseType,
+            allowedTables,
+            defaultSchema: getDefaultSchema(databaseType, this.database.appDataSourceOptions)
+        })
+
+        let queryResult: any = ''
+        try {
+            queryResult = await runReadOnlyQuery(this.database.appDataSource, sqlCommand)
+        } catch (error) {
+            console.error(error)
+        }
+
+        let finalResult: ChainValues
+        if (this.returnDirect) {
+            finalResult = { [this.outputKey]: queryResult }
+        } else {
+            inputText += `${sqlCommand}\nSQLResult: ${JSON.stringify(queryResult)}\nAnswer:`
+            llmInputs.input = inputText
+            finalResult = {
+                [this.outputKey]: await llmChain.predict(llmInputs, runManager?.getChild('result_generation'))
+            }
+        }
+        if (this.sqlOutputKey != null) {
+            finalResult[this.sqlOutputKey] = sqlCommand
+        }
+        return finalResult
+    }
 }
 
 module.exports = { nodeClass: SqlDatabaseChain_Chains }

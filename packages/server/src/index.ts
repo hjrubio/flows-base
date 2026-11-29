@@ -21,6 +21,7 @@ import flowiseApiV1Router from './routes'
 import errorHandlerMiddleware from './middlewares/errors'
 import { SSEStreamer } from './utils/SSEStreamer'
 import { validateAPIKey } from './utils/validateKey'
+import { markRequestAuthenticated } from './utils/validateChatflowOrigin'
 import { IMetricsProvider } from './Interface.Metrics'
 import { Prometheus } from './metrics/Prometheus'
 import { OpenTelemetry } from './metrics/OpenTelemetry'
@@ -172,12 +173,16 @@ export class App {
                         if (isWhitelisted) {
                             next()
                         } else if (req.headers['x-request-from'] === 'internal') {
-                            basicAuthMiddleware(req, res, next)
+                            basicAuthMiddleware(req, res, (err?: any) => {
+                                if (!err) markRequestAuthenticated(res)
+                                next(err)
+                            })
                         } else {
                             const isKeyValidated = await validateAPIKey(req)
                             if (!isKeyValidated) {
                                 return res.status(401).json({ error: 'Unauthorized Access' })
                             }
+                            markRequestAuthenticated(res)
                             next()
                         }
                     } else {
@@ -205,6 +210,7 @@ export class App {
                             if (!isKeyValidated) {
                                 return res.status(401).json({ error: 'Unauthorized Access' })
                             }
+                            markRequestAuthenticated(res)
                             next()
                         }
                     } else {

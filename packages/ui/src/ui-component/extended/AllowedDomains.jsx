@@ -123,7 +123,9 @@ const AllowedDomains = ({ dialogProps }) => {
                 Allowed Domains
                 <TooltipWithParser
                     style={{ mb: 1, mt: 2, marginLeft: 10 }}
-                    title={'Your chatbot will only work when used from the following domains.'}
+                    title={
+                        'Your chatbot will only work when used from the following domains. Because a caller can set its own Origin, prediction requests must also send the API key assigned to this chatflow.'
+                    }
                 />
             </Typography>
             <Stack direction='column' spacing={2} sx={{ width: '100%' }}>

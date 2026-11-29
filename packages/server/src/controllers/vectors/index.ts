@@ -12,7 +12,7 @@ const getRateLimiterMiddleware = async (req: Request, res: Response, next: NextF
 
 const upsertVectorMiddleware = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const apiResponse = await vectorsService.upsertVectorMiddleware(req)
+        const apiResponse = await vectorsService.upsertVectorMiddleware(req, false, res.locals.chatflow)
         return res.json(apiResponse)
     } catch (error) {
         next(error)

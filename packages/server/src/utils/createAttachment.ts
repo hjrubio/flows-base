@@ -10,23 +10,26 @@ import {
 } from 'flowise-components'
 import { getRunningExpressApp } from './getRunningExpressApp'
 import { getErrorMessage } from '../errors/utils'
+import { ChatFlow } from '../database/entities/ChatFlow'
+import { isSafeStoragePathSegment } from './chatflowAccess'
 
 /**
  * Create attachment
  * @param {Request} req
+ * @param {ChatFlow} chatflow chatflow that was authorized for this request
+ * @param {string} chatId chat id that was validated for this request
  */
-export const createFileAttachment = async (req: Request) => {
+export const createFileAttachment = async (req: Request, chatflow: ChatFlow, chatId: string) => {
     const appServer = getRunningExpressApp()
 
-    const chatflowid = req.params.chatflowId
+    const chatflowid = chatflow?.id
     if (!chatflowid) {
         throw new Error(
             'Params chatflowId is required! Please provide chatflowId and chatId in the URL: /api/v1/attachments/:chatflowId/:chatId'
         )
     }
 
-    const chatId = req.params.chatId
-    if (!chatId) {
+    if (!chatId || !isSafeStoragePathSegment(chatId)) {
         throw new Error(
             'Params chatId is required! Please provide chatflowId and chatId in the URL: /api/v1/attachments/:chatflowId/:chatId'
         )

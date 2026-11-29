@@ -26,6 +26,14 @@ export const utilGetUploadsConfig = async (chatflowid: string): Promise<IUploadC
         throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
     }
 
+    return getUploadsConfigFromChatflow(chatflow)
+}
+
+/**
+ * Computes the uploads config from an already loaded chatflow
+ * @param {ChatFlow} chatflow
+ */
+export const getUploadsConfigFromChatflow = (chatflow: ChatFlow): IUploadConfig => {
     const flowObj = JSON.parse(chatflow.flowData)
     const nodes: IReactFlowNode[] = flowObj.nodes
     const edges: IReactFlowEdge[] = flowObj.edges

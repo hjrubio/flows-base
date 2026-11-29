@@ -15,7 +15,7 @@ import { CachePool } from './CachePool'
 import { AbortControllerPool } from './AbortControllerPool'
 import { RateLimiterManager } from './utils/rateLimit'
 import { getAPIKeys } from './utils/apiKey'
-import { sanitizeMiddleware, getCorsOptions, getAllowedIframeOrigins } from './utils/XSS'
+import { sanitizeMiddleware, getCorsOptions, framePolicyMiddleware } from './utils/XSS'
 import { Telemetry } from './utils/telemetry'
 import flowiseApiV1Router from './routes'
 import errorHandlerMiddleware from './middlewares/errors'
@@ -121,6 +121,9 @@ export class App {
     }
 
     async config() {
+        // Allow embedding only from the same origin or explicitly configured domains.
+        this.app.use(framePolicyMiddleware)
+
         // Limit is needed to allow sending/receiving base64 encoded string
         const flowise_file_size_limit = process.env.FLOWISE_FILE_SIZE_LIMIT || '50mb'
         this.app.use(express.json({ limit: flowise_file_size_limit }))
@@ -130,18 +133,6 @@ export class App {
 
         // Allow access from specified domains
         this.app.use(cors(getCorsOptions()))
-
-        // Allow embedding from specified domains.
-        this.app.use((req, res, next) => {
-            const allowedOrigins = getAllowedIframeOrigins()
-            if (allowedOrigins == '*') {
-                next()
-            } else {
-                const csp = `frame-ancestors ${allowedOrigins}`
-                res.setHeader('Content-Security-Policy', csp)
-                next()
-            }
-        })
 
         // Switch off the default 'X-Powered-By: Express' header
         this.app.disable('x-powered-by')

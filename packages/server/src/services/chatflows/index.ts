@@ -285,6 +285,37 @@ const updateChatflow = async (chatflow: ChatFlow, updateChatFlow: ChatFlow): Pro
     }
 }
 
+// chatbotConfig keys that are only read server-side; postProcessing holds executable source
+const SERVER_ONLY_CHATBOT_CONFIG_KEYS = ['postProcessing', 'allowedOrigins', 'allowedOriginsError']
+
+// Throws if chatbotConfig is not valid JSON
+const _toPublicChatbotConfig = (chatbotConfig?: string): ICommonObject => {
+    const parsedConfig = chatbotConfig ? JSON.parse(chatbotConfig) : {}
+    if (!parsedConfig || typeof parsedConfig !== 'object' || Array.isArray(parsedConfig)) return {}
+    const publicConfig: ICommonObject = { ...parsedConfig }
+    for (const key of SERVER_ONLY_CHATBOT_CONFIG_KEYS) {
+        delete publicConfig[key]
+    }
+    return publicConfig
+}
+
+const _toPublicChatflow = (chatflow: ChatFlow) => {
+    let chatbotConfig: string | undefined
+    if (chatflow.chatbotConfig) {
+        try {
+            chatbotConfig = JSON.stringify(_toPublicChatbotConfig(chatflow.chatbotConfig))
+        } catch (e) {
+            chatbotConfig = undefined
+        }
+    }
+    return {
+        id: chatflow.id,
+        type: chatflow.type,
+        chatbotConfig,
+        requiresApiKey: !!chatflow.apikeyid
+    }
+}
+
 // Get specific chatflow via id (PUBLIC endpoint, used when sharing chatbot link)
 const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
     try {
@@ -293,7 +324,7 @@ const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
             id: chatflowId
         })
         if (dbResponse && dbResponse.isPublic) {
-            return dbResponse
+            return _toPublicChatflow(dbResponse)
         } else if (dbResponse && !dbResponse.isPublic) {
             throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
         }
@@ -311,7 +342,6 @@ const getSinglePublicChatflow = async (chatflowId: string): Promise<any> => {
 }
 
 // Get specific chatflow chatbotConfig via id (PUBLIC endpoint, used to retrieve config for embedded chat)
-// Safe as public endpoint as chatbotConfig doesn't contain sensitive credential
 const getSinglePublicChatbotConfig = async (chatflowId: string): Promise<any> => {
     try {
         const appServer = getRunningExpressApp()
@@ -326,8 +356,8 @@ const getSinglePublicChatbotConfig = async (chatflowId: string): Promise<any> =>
         // send uploadsConfig to the chatbot
         if (dbResponse.chatbotConfig || uploadsConfig) {
             try {
-                const parsedConfig = dbResponse.chatbotConfig ? JSON.parse(dbResponse.chatbotConfig) : {}
-                return { ...parsedConfig, uploads: uploadsConfig }
+                const publicConfig = _toPublicChatbotConfig(dbResponse.chatbotConfig)
+                return { ...publicConfig, uploads: uploadsConfig }
             } catch (e) {
                 throw new InternalFlowiseError(StatusCodes.INTERNAL_SERVER_ERROR, `Error parsing Chatbot Config for Chatflow ${chatflowId}`)
             }

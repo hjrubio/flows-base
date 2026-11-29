@@ -3,6 +3,7 @@ import { Embeddings } from '@langchain/core/embeddings'
 import { WebBrowser } from 'langchain/tools/webbrowser'
 import { INode, INodeData, INodeParams } from '../../../src/Interface'
 import { getBaseClasses } from '../../../src/utils'
+import { guardedAxiosConfig } from '../../../src/httpSecurity'
 
 class WebBrowser_Tools implements INode {
     label: string
@@ -42,7 +43,7 @@ class WebBrowser_Tools implements INode {
         const model = nodeData.inputs?.model as BaseLanguageModel
         const embeddings = nodeData.inputs?.embeddings as Embeddings
 
-        return new WebBrowser({ model, embeddings })
+        return new WebBrowser({ model, embeddings, axiosConfig: guardedAxiosConfig })
     }
 }
 

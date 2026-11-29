@@ -1,5 +1,5 @@
 import { Tool } from '@langchain/core/tools'
-import fetch from 'node-fetch'
+import { hostOf, secureFetch } from '../../../src/httpSecurity'
 
 export const desc = `Use this when you want to POST to a website.
 Input should be a json string with two keys: "url" and "data".
@@ -57,11 +57,15 @@ export class RequestsPostTool extends Tool {
 
             if (process.env.DEBUG === 'true') console.info(`Making POST API call to ${inputUrl} with body ${JSON.stringify(inputBody)}`)
 
-            const res = await fetch(inputUrl, {
-                method: 'POST',
-                headers: this.headers,
-                body: JSON.stringify(inputBody)
-            })
+            const res = await secureFetch(
+                inputUrl,
+                {
+                    method: 'POST',
+                    headers: this.headers,
+                    body: JSON.stringify(inputBody)
+                },
+                { trustedHosts: hostOf(this.url) }
+            )
 
             const text = await res.text()
             return text.slice(0, this.maxOutputLength)

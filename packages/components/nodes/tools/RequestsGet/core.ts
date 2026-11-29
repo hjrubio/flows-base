@@ -1,5 +1,5 @@
-import fetch from 'node-fetch'
 import { Tool } from '@langchain/core/tools'
+import { hostOf, secureFetch } from '../../../src/httpSecurity'
 
 export const desc = `A portal to the internet. Use this when you need to get specific content from a website. 
 Input should be a  url (i.e. https://www.google.com). The output will be the text response of the GET request.`
@@ -36,9 +36,7 @@ export class RequestsGetTool extends Tool {
 
         if (process.env.DEBUG === 'true') console.info(`Making GET API call to ${inputUrl}`)
 
-        const res = await fetch(inputUrl, {
-            headers: this.headers
-        })
+        const res = await secureFetch(inputUrl, { headers: this.headers }, { trustedHosts: hostOf(this.url) })
 
         const text = await res.text()
         return text.slice(0, this.maxOutputLength)

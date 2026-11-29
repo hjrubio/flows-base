@@ -21,7 +21,7 @@ import {
     getStartingNodes,
     getAPIOverrideConfig
 } from '../utils'
-import { validateChatflowAPIKey } from './validateKey'
+import { isPlatformLoginEnabled, validateAPIKey, validateChatflowAPIKey, validatePlatformLogin } from './validateKey'
 import { IncomingInput, INodeDirectedGraph, IReactFlowObject, ChatType, IExecuteFlowParams, MODE } from '../Interface'
 import { ChatFlow } from '../database/entities/ChatFlow'
 import { getRunningExpressApp } from '../utils/getRunningExpressApp'
@@ -197,22 +197,63 @@ export const executeUpsert = async ({
     return upsertedResult['result'] ?? { result: 'Successfully Upserted' }
 }
 
+const isUpsertAuthorized = async (req: Request, chatflow: ChatFlow, isInternal: boolean): Promise<boolean> => {
+    const hasPlatformCredential = validatePlatformLogin(req) || (await validateAPIKey(req))
+
+    if (isInternal) {
+        if (hasPlatformCredential) return true
+        // Without platform login the builder UI has no credential to send, so a per-flow key is the only restriction left
+        if (isPlatformLoginEnabled()) return false
+        return await validateChatflowAPIKey(req, chatflow)
+    }
+
+    if (!hasPlatformCredential) return false
+    return await validateChatflowAPIKey(req, chatflow)
+}
+
 /**
- * Upsert documents
+ * Load the chatflow named in the request path and check the caller may upsert it.
+ * The returned chatflow is the one the upsert must run on.
  * @param {Request} req
  * @param {boolean} isInternal
  */
-export const upsertVector = async (req: Request, isInternal: boolean = false) => {
+export const getAuthorizedUpsertChatflow = async (req: Request, isInternal: boolean = false): Promise<ChatFlow> => {
+    const chatflowid = req.params.id
+    if (!chatflowid) {
+        throw new InternalFlowiseError(StatusCodes.BAD_REQUEST, 'Chatflow id is required')
+    }
+
+    const appServer = getRunningExpressApp()
+    const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
+        id: chatflowid
+    })
+    if (!chatflow) {
+        throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+    }
+
+    let isAuthorized = false
+    try {
+        isAuthorized = await isUpsertAuthorized(req, chatflow, isInternal)
+    } catch (e) {
+        logger.error('[server]: Error validating upsert credentials:', e)
+    }
+    if (!isAuthorized) {
+        throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
+    }
+    return chatflow
+}
+
+/**
+ * Upsert documents
+ * @param {Request} req
+ * @param {ChatFlow} chatflow chatflow returned by getAuthorizedUpsertChatflow for this request
+ * @param {boolean} isInternal
+ */
+export const upsertVector = async (req: Request, chatflow: ChatFlow, isInternal: boolean = false) => {
     const appServer = getRunningExpressApp()
     try {
-        const chatflowid = req.params.id
-
-        // Check if chatflow exists
-        const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
-            id: chatflowid
-        })
-        if (!chatflow) {
-            throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+        if (!chatflow || chatflow.id !== req.params.id) {
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
         }
 
         const httpProtocol = req.get('x-forwarded-proto') || req.protocol
@@ -220,13 +261,6 @@ export const upsertVector = async (req: Request, isInternal: boolean = false) =>
         const incomingInput: IncomingInput = req.body
         const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
         const files = (req.files as Express.Multer.File[]) || []
-
-        if (!isInternal) {
-            const isKeyValidated = await validateChatflowAPIKey(req, chatflow)
-            if (!isKeyValidated) {
-                throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
-            }
-        }
 
         const executeData: IExecuteFlowParams = {
             componentNodes: appServer.nodesPool.componentNodes,

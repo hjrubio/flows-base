@@ -106,9 +106,10 @@ const VectorStoreDialog = ({ show, dialogProps, onCancel, onIndexResult }) => {
             return `import requests
 
 API_URL = "${baseURL}/api/v1/vector/upsert/${dialogProps.chatflowid}"
+HEADERS = {"Authorization": "Bearer <chatflow-api-key>"}
 
 def query(payload):
-    response = requests.post(API_URL, json=payload)
+    response = requests.post(API_URL, headers=HEADERS, json=payload)
     return response.json()
 
 output = query({
@@ -128,6 +129,7 @@ output = query({
         {
             method: "POST",
             headers: {
+                "Authorization": "Bearer <chatflow-api-key>",
                 "Content-Type": "application/json"
             },
             body: JSON.stringify(data)
@@ -162,6 +164,7 @@ query({
                 )}}' \\`
               : `-d '{"overrideConfig": {${getConfigExamplesForCurl(configData, 'json', isMultiple, vectorNodeId)}}' \\`
       }
+      -H "Authorization: Bearer <chatflow-api-key>" \\
       -H "Content-Type: application/json"`
         }
         return ''
@@ -175,6 +178,7 @@ query({
             return `import requests
 
 API_URL = "${baseURL}/api/v1/vector/upsert/${dialogProps.chatflowid}"
+HEADERS = {"Authorization": "Bearer <chatflow-api-key>"}
 
 # use form data to upload files
 form_data = {
@@ -183,7 +187,7 @@ form_data = {
 body_data = {${getConfigExamplesForPython(configData, 'formData', isMultiple, vectorNodeId)}}
 
 def query(form_data, body_data):
-    response = requests.post(API_URL, files=form_data, data=body_data)
+    response = requests.post(API_URL, headers=HEADERS, files=form_data, data=body_data)
     return response.json()
 
 output = query(form_data, body_data)
@@ -197,6 +201,9 @@ async function query(formData) {
         "${baseURL}/api/v1/vector/upsert/${dialogProps.chatflowid}",
         {
             method: "POST",
+            headers: {
+                "Authorization": "Bearer <chatflow-api-key>"
+            },
             body: formData
         }
     );
@@ -211,6 +218,7 @@ query(formData).then((response) => {
         } else if (codeLang === 'cURL') {
             return `curl ${baseURL}/api/v1/vector/upsert/${dialogProps.chatflowid} \\
      -X POST \\${getConfigExamplesForCurl(configData, 'formData', isMultiple, vectorNodeId)} \\
+     -H "Authorization: Bearer <chatflow-api-key>" \\
      -H "Content-Type: multipart/form-data"`
         }
         return ''

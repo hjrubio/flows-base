@@ -21,7 +21,7 @@ import {
     getStartingNodes,
     getAPIOverrideConfig
 } from '../utils'
-import { validateChatflowAPIKey } from './validateKey'
+import { validateChatflowAPIKeyForWrite } from './validateKey'
 import { IncomingInput, INodeDirectedGraph, IReactFlowObject, ChatType, IExecuteFlowParams, MODE } from '../Interface'
 import { ChatFlow } from '../database/entities/ChatFlow'
 import { getRunningExpressApp } from '../utils/getRunningExpressApp'
@@ -197,22 +197,77 @@ export const executeUpsert = async ({
     return upsertedResult['result'] ?? { result: 'Successfully Upserted' }
 }
 
+const isOriginAllowed = (req: Request, chatflow: ChatFlow): boolean => {
+    const originHeader = req.headers.origin
+    if (!originHeader || !chatflow.chatbotConfig) return true
+    let allowedOrigins: string[] = []
+    try {
+        allowedOrigins = JSON.parse(chatflow.chatbotConfig).allowedOrigins
+    } catch (e) {
+        return false
+    }
+    // An empty first entry means the list was set and then cleared
+    if (!Array.isArray(allowedOrigins) || !allowedOrigins.length || allowedOrigins[0] === '') return true
+    let origin: string
+    try {
+        origin = new URL(originHeader).host
+    } catch (e) {
+        return false
+    }
+    return allowedOrigins.some((domain: string) => {
+        try {
+            return new URL(domain).host === origin
+        } catch (e) {
+            return false
+        }
+    })
+}
+
 /**
- * Upsert documents
+ * Load the chatflow targeted by an upsert request and authorize the request against it.
+ * Must run before the request body or uploaded files are processed. The returned chatflow
+ * is the object that was authorized and must be the one passed to upsertVector.
  * @param {Request} req
  * @param {boolean} isInternal
  */
-export const upsertVector = async (req: Request, isInternal: boolean = false) => {
+export const authorizeUpsertVector = async (req: Request, isInternal: boolean = false): Promise<ChatFlow> => {
+    const chatflowid = req.params.id
+    if (!chatflowid) {
+        throw new InternalFlowiseError(StatusCodes.PRECONDITION_FAILED, `Chatflow id not provided`)
+    }
+
+    const appServer = getRunningExpressApp()
+    const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
+        id: chatflowid
+    })
+    if (!chatflow) {
+        throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+    }
+
+    if (!isInternal) {
+        if (!isOriginAllowed(req, chatflow)) {
+            throw new InternalFlowiseError(StatusCodes.FORBIDDEN, `This site is not allowed to upsert to this chatflow`)
+        }
+        const isKeyValidated = await validateChatflowAPIKeyForWrite(req, chatflow)
+        if (!isKeyValidated) {
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
+        }
+    }
+
+    return chatflow
+}
+
+/**
+ * Upsert documents
+ * @param {Request} req
+ * @param {ChatFlow} chatflow chatflow returned by authorizeUpsertVector for this request
+ * @param {boolean} isInternal
+ */
+export const upsertVector = async (req: Request, chatflow: ChatFlow, isInternal: boolean = false) => {
     const appServer = getRunningExpressApp()
     try {
-        const chatflowid = req.params.id
-
-        // Check if chatflow exists
-        const chatflow = await appServer.AppDataSource.getRepository(ChatFlow).findOneBy({
-            id: chatflowid
-        })
         if (!chatflow) {
-            throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowid} not found`)
+            throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
         }
 
         const httpProtocol = req.get('x-forwarded-proto') || req.protocol
@@ -220,13 +275,6 @@ export const upsertVector = async (req: Request, isInternal: boolean = false) =>
         const incomingInput: IncomingInput = req.body
         const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
         const files = (req.files as Express.Multer.File[]) || []
-
-        if (!isInternal) {
-            const isKeyValidated = await validateChatflowAPIKey(req, chatflow)
-            if (!isKeyValidated) {
-                throw new InternalFlowiseError(StatusCodes.UNAUTHORIZED, `Unauthorized`)
-            }
-        }
 
         const executeData: IExecuteFlowParams = {
             componentNodes: appServer.nodesPool.componentNodes,

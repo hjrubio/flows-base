@@ -19,10 +19,22 @@ export const validateChatflowAPIKey = async (req: Request, chatflow: ChatFlow) =
     if (suppliedKey) {
         const keys = await apikeyService.getAllApiKeys()
         const apiSecret = keys.find((key: any) => key.id === chatFlowApiKeyId)?.apiSecret
+        if (!apiSecret) return false
         if (!compareKeys(apiSecret, suppliedKey)) return false
         return true
     }
     return false
+}
+
+/**
+ * Validate Chatflow API Key for operations that write on behalf of the chatflow.
+ * Unlike validateChatflowAPIKey, a chatflow without an assigned API key is refused.
+ * @param {Request} req
+ * @param {ChatFlow} chatflow
+ */
+export const validateChatflowAPIKeyForWrite = async (req: Request, chatflow: ChatFlow) => {
+    if (!chatflow?.apikeyid) return false
+    return validateChatflowAPIKey(req, chatflow)
 }
 
 /**

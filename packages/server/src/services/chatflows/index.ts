@@ -28,6 +28,18 @@ const checkIfChatflowIsValidForStreaming = async (chatflowId: string): Promise<a
             throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${chatflowId} not found`)
         }
 
+        return getChatflowStreamingStatus(chatflow)
+    } catch (error) {
+        throw new InternalFlowiseError(
+            StatusCodes.INTERNAL_SERVER_ERROR,
+            `Error: chatflowsService.checkIfChatflowIsValidForStreaming - ${getErrorMessage(error)}`
+        )
+    }
+}
+
+// Check if an already loaded chatflow is valid for streaming
+const getChatflowStreamingStatus = (chatflow: ChatFlow): { isStreaming: boolean } => {
+    try {
         /* Check for post-processing settings, if available isStreamValid is always false */
         let chatflowConfig: ICommonObject = {}
         if (chatflow.chatbotConfig) {
@@ -67,7 +79,7 @@ const checkIfChatflowIsValidForStreaming = async (chatflowId: string): Promise<a
     } catch (error) {
         throw new InternalFlowiseError(
             StatusCodes.INTERNAL_SERVER_ERROR,
-            `Error: chatflowsService.checkIfChatflowIsValidForStreaming - ${getErrorMessage(error)}`
+            `Error: chatflowsService.getChatflowStreamingStatus - ${getErrorMessage(error)}`
         )
     }
 }
@@ -355,6 +367,7 @@ const _checkAndUpdateDocumentStoreUsage = async (chatflow: ChatFlow) => {
 
 export default {
     checkIfChatflowIsValidForStreaming,
+    getChatflowStreamingStatus,
     checkIfChatflowIsValidForUploads,
     deleteChatflow,
     getAllChatflows,

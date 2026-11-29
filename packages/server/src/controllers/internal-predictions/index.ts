@@ -1,17 +1,40 @@
 import { Request, Response, NextFunction } from 'express'
+import { StatusCodes } from 'http-status-codes'
 import { utilBuildChatflow } from '../../utils/buildChatflow'
 import { getRunningExpressApp } from '../../utils/getRunningExpressApp'
 import { getErrorMessage } from '../../errors/utils'
+import { InternalFlowiseError } from '../../errors/internalFlowiseError'
+import { ChatFlow } from '../../database/entities/ChatFlow'
 import { MODE } from '../../Interface'
+import { isRequestAuthenticated, validateChatflowOrigin } from '../../utils/validateChatflowOrigin'
 
 // Send input message and get prediction result (Internal)
 const createInternalPrediction = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        if (req.body.streaming || req.body.streaming === 'true') {
-            createAndStreamInternalPrediction(req, res, next)
+        const chatflow = await getRunningExpressApp().AppDataSource.getRepository(ChatFlow).findOneBy({
+            id: req.params.id
+        })
+        if (!chatflow) {
+            throw new InternalFlowiseError(StatusCodes.NOT_FOUND, `Chatflow ${req.params.id} not found`)
+        }
+        const isStreamingRequested = req.body.streaming || req.body.streaming === 'true'
+
+        // Without the app login, any caller can send x-request-from: internal, so the allowed domains still apply
+        if (!isRequestAuthenticated(res)) {
+            const { isAllowed, errorMessage } = await validateChatflowOrigin(req, chatflow)
+            if (!isAllowed) {
+                if (isStreamingRequested) {
+                    return res.status(StatusCodes.FORBIDDEN).send(errorMessage)
+                }
+                throw new InternalFlowiseError(StatusCodes.FORBIDDEN, errorMessage)
+            }
+        }
+
+        if (isStreamingRequested) {
+            createAndStreamInternalPrediction(req, res, next, chatflow)
             return
         } else {
-            const apiResponse = await utilBuildChatflow(req, true)
+            const apiResponse = await utilBuildChatflow(req, true, chatflow)
             if (apiResponse) return res.json(apiResponse)
         }
     } catch (error) {
@@ -20,7 +43,7 @@ const createInternalPrediction = async (req: Request, res: Response, next: NextF
 }
 
 // Send input message and stream prediction result using SSE (Internal)
-const createAndStreamInternalPrediction = async (req: Request, res: Response, next: NextFunction) => {
+const createAndStreamInternalPrediction = async (req: Request, res: Response, next: NextFunction, chatflow: ChatFlow) => {
     const chatId = req.body.chatId
     const sseStreamer = getRunningExpressApp().sseStreamer
 
@@ -36,7 +59,7 @@ const createAndStreamInternalPrediction = async (req: Request, res: Response, ne
             getRunningExpressApp().redisSubscriber.subscribe(chatId)
         }
 
-        const apiResponse = await utilBuildChatflow(req, true)
+        const apiResponse = await utilBuildChatflow(req, true, chatflow)
         sseStreamer.streamMetadataEvent(apiResponse.chatId, apiResponse)
     } catch (error) {
         if (chatId) {

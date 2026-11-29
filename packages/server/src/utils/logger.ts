@@ -9,6 +9,7 @@ import { S3ClientConfig } from '@aws-sdk/client-s3'
 const { S3StreamLogger } = require('s3-streamlogger')
 
 const { combine, timestamp, printf, errors } = format
+const FileTransport = transports.File
 
 let s3ServerStream: any
 let s3ErrorStream: any
@@ -78,11 +79,11 @@ const logger = createLogger({
         new transports.Console(),
         ...(!process.env.STORAGE_TYPE || process.env.STORAGE_TYPE === 'local'
             ? [
-                  new transports.File({
+                  new FileTransport({
                       filename: path.join(logDir, config.logging.server.filename ?? 'server.log'),
                       level: config.logging.server.level ?? 'info'
                   }),
-                  new transports.File({
+                  new FileTransport({
                       filename: path.join(logDir, config.logging.server.errorFilename ?? 'server-error.log'),
                       level: 'error' // Log only errors to this file
                   })
@@ -99,7 +100,7 @@ const logger = createLogger({
     exceptionHandlers: [
         ...(!process.env.STORAGE_TYPE || process.env.STORAGE_TYPE === 'local'
             ? [
-                  new transports.File({
+                  new FileTransport({
                       filename: path.join(logDir, config.logging.server.errorFilename ?? 'server-error.log')
                   })
               ]
@@ -115,7 +116,7 @@ const logger = createLogger({
     rejectionHandlers: [
         ...(!process.env.STORAGE_TYPE || process.env.STORAGE_TYPE === 'local'
             ? [
-                  new transports.File({
+                  new FileTransport({
                       filename: path.join(logDir, config.logging.server.errorFilename ?? 'server-error.log')
                   })
               ]
@@ -149,7 +150,7 @@ export function expressRequestLogger(req: Request, res: Response, next: NextFunc
             transports: [
                 ...(!process.env.STORAGE_TYPE || process.env.STORAGE_TYPE === 'local'
                     ? [
-                          new transports.File({
+                          new FileTransport({
                               filename: path.join(logDir, config.logging.express.filename ?? 'server-requests.log.jsonl'),
                               level: config.logging.express.level ?? 'debug'
                           })

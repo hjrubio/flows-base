@@ -154,14 +154,12 @@ export const getFileFromUpload = async (filePath: string): Promise<Buffer> => {
 export const getFileFromStorage = async (file: string, ...paths: string[]): Promise<Buffer> => {
     const storageType = getStorageType()
     const sanitizedFilename = _sanitizeFilename(file)
+    _assertSafePathSegments([...paths, sanitizedFilename])
 
     if (storageType === 's3') {
         const { s3Client, Bucket } = getS3Config()
 
-        let Key = paths.reduce((acc, cur) => acc + '/' + cur, '') + '/' + sanitizedFilename
-        if (Key.startsWith('/')) {
-            Key = Key.substring(1)
-        }
+        const Key = [...paths, sanitizedFilename].join('/')
 
         const getParams = {
             Bucket,
@@ -180,8 +178,12 @@ export const getFileFromStorage = async (file: string, ...paths: string[]): Prom
         const buffer = Buffer.concat(response.Body.toArray())
         return buffer
     } else {
-        const fileInStorage = path.join(getStoragePath(), ...paths, sanitizedFilename)
-        return fs.readFileSync(fileInStorage)
+        const { fd } = _openLocalStorageFile([...paths, sanitizedFilename], file)
+        try {
+            return fs.readFileSync(fd)
+        } finally {
+            fs.closeSync(fd)
+        }
     }
 }
 
@@ -340,7 +342,10 @@ export const streamStorageFile = async (
     fileName: string
 ): Promise<fs.ReadStream | Buffer | undefined> => {
     const storageType = getStorageType()
-    const sanitizedFilename = sanitize(fileName)
+    if (!isValidUUID(chatflowId)) throw new Error(`Invalid file path`)
+    const sanitizedFilename = typeof fileName === 'string' ? sanitize(fileName) : ''
+    _assertSafePathSegments([chatflowId, chatId, sanitizedFilename])
+
     if (storageType === 's3') {
         const { s3Client, Bucket } = getS3Config()
 
@@ -356,19 +361,65 @@ export const streamStorageFile = async (
             return Buffer.from(blob)
         }
     } else {
-        const filePath = path.join(getStoragePath(), chatflowId, chatId, sanitizedFilename)
-        //raise error if file path is not absolute
-        if (!path.isAbsolute(filePath)) throw new Error(`Invalid file path`)
-        //raise error if file path contains '..'
-        if (filePath.includes('..')) throw new Error(`Invalid file path`)
-        //only return from the storage folder
-        if (!filePath.startsWith(getStoragePath())) throw new Error(`Invalid file path`)
+        const { fd, filePath } = _openLocalStorageFile([chatflowId, chatId, sanitizedFilename], fileName)
+        return fs.createReadStream(filePath, { fd })
+    }
+}
 
-        if (fs.existsSync(filePath)) {
-            return fs.createReadStream(filePath)
-        } else {
-            throw new Error(`File ${fileName} not found`)
-        }
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export const isValidUUID = (value: unknown): value is string => typeof value === 'string' && UUID_REGEX.test(value)
+
+/**
+ * A storage path segment must name exactly one directory level, so that keys and
+ * local paths built from it cannot climb out of, or reach past, the intended prefix.
+ */
+export const isSafeStoragePathSegment = (segment: unknown): segment is string =>
+    typeof segment === 'string' && segment !== '' && segment !== '.' && segment !== '..' && !/[/\\\0]/.test(segment)
+
+const _assertSafePathSegments = (segments: unknown[]) => {
+    if (!segments.every(isSafeStoragePathSegment)) throw new Error(`Invalid file path`)
+}
+
+const _isInsideDirectory = (directory: string, target: string): boolean => {
+    const relative = path.relative(directory, target)
+    return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
+}
+
+/**
+ * Opens a file under the storage root and returns the descriptor only if the opened
+ * file is a regular file that currently lives inside the storage root. Callers must read
+ * through the returned descriptor rather than reopening the path.
+ */
+const _openLocalStorageFile = (segments: string[], displayName: string): { fd: number; filePath: string } => {
+    let storageRoot: string
+    try {
+        storageRoot = fs.realpathSync(getStoragePath())
+    } catch (e) {
+        throw new Error(`File ${displayName} not found`)
+    }
+    const requestedPath = path.join(storageRoot, ...segments)
+    if (!_isInsideDirectory(storageRoot, requestedPath)) throw new Error(`Invalid file path`)
+
+    let fd: number
+    try {
+        fd = fs.openSync(requestedPath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0))
+    } catch (e: any) {
+        if (e?.code === 'ENOENT' || e?.code === 'ENOTDIR') throw new Error(`File ${displayName} not found`)
+        throw new Error(`Invalid file path`)
+    }
+
+    try {
+        const opened = fs.fstatSync(fd)
+        if (!opened.isFile()) throw new Error(`Invalid file path`)
+        const realPath = fs.realpathSync(requestedPath)
+        if (!_isInsideDirectory(storageRoot, realPath)) throw new Error(`Invalid file path`)
+        const current = fs.statSync(realPath)
+        if (current.dev !== opened.dev || current.ino !== opened.ino) throw new Error(`Invalid file path`)
+        return { fd, filePath: realPath }
+    } catch (e) {
+        fs.closeSync(fd)
+        throw new Error(`Invalid file path`)
     }
 }
 

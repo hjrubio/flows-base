@@ -1,5 +1,6 @@
 import { Tool } from '@langchain/core/tools'
-import fetch from 'node-fetch'
+import fetch, { Response } from 'node-fetch'
+import { fetchPublicUrl } from '../../../src/httpSecurity'
 
 export const desc = `Use this when you want to POST to a website.
 Input should be a json string with two keys: "url" and "data".
@@ -44,24 +45,29 @@ export class RequestsPostTool extends Tool {
     /** @ignore */
     async _call(input: string) {
         try {
-            let inputUrl = ''
-            let inputBody = {}
+            let res: Response
             if (Object.keys(this.body).length || this.url) {
-                if (this.url) inputUrl = this.url
-                if (Object.keys(this.body).length) inputBody = this.body
+                const inputUrl = this.url
+                const inputBody = Object.keys(this.body).length ? this.body : {}
+
+                if (process.env.DEBUG === 'true') console.info(`Making POST API call to ${inputUrl} with body ${JSON.stringify(inputBody)}`)
+
+                res = await fetch(inputUrl, {
+                    method: 'POST',
+                    headers: this.headers,
+                    body: JSON.stringify(inputBody)
+                })
             } else {
                 const { url, data } = JSON.parse(input)
-                inputUrl = url
-                inputBody = data
+
+                if (process.env.DEBUG === 'true') console.info(`Making POST API call to ${url} with body ${JSON.stringify(data)}`)
+
+                // The URL comes from the model, so the configured headers are not sent to it
+                res = await fetchPublicUrl(url, {
+                    method: 'POST',
+                    body: JSON.stringify(data)
+                })
             }
-
-            if (process.env.DEBUG === 'true') console.info(`Making POST API call to ${inputUrl} with body ${JSON.stringify(inputBody)}`)
-
-            const res = await fetch(inputUrl, {
-                method: 'POST',
-                headers: this.headers,
-                body: JSON.stringify(inputBody)
-            })
 
             const text = await res.text()
             return text.slice(0, this.maxOutputLength)

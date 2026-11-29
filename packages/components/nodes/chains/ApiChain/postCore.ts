@@ -3,7 +3,7 @@ import { CallbackManagerForChainRun } from '@langchain/core/callbacks/manager'
 import { BaseChain, ChainInputs, LLMChain, SerializedAPIChain } from 'langchain/chains'
 import { BasePromptTemplate, PromptTemplate } from '@langchain/core/prompts'
 import { ChainValues } from '@langchain/core/utils/types'
-import fetch from 'node-fetch'
+import { fetchFromApiDocs } from './apiDocsRequest'
 
 export const API_URL_RAW_PROMPT_TEMPLATE = `You are given the below API Documentation:
 {api_docs}
@@ -92,7 +92,7 @@ export class APIChain extends BaseChain implements APIChainInput {
 
             const { url, data } = JSON.parse(api_url_body)
 
-            const res = await fetch(url, {
+            const res = await fetchFromApiDocs(url, this.apiDocs, {
                 method: 'POST',
                 headers: this.headers,
                 body: JSON.stringify(data)

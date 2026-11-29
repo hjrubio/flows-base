@@ -5,6 +5,7 @@ import contentDisposition from 'content-disposition'
 import { InternalFlowiseError } from '../../errors/internalFlowiseError'
 import { StatusCodes } from 'http-status-codes'
 import { streamStorageFile } from 'flowise-components'
+import { resolveChatFileRequest } from '../../utils/chatFileAccess'
 
 // List available assistants
 const getAllOpenaiAssistants = async (req: Request, res: Response, next: NextFunction) => {
@@ -50,14 +51,12 @@ const getFileFromAssistant = async (req: Request, res: Response, next: NextFunct
         if (!req.body.chatflowId || !req.body.chatId || !req.body.fileName) {
             return res.status(500).send(`Invalid file path`)
         }
-        const chatflowId = req.body.chatflowId as string
-        const chatId = req.body.chatId as string
-        const fileName = req.body.fileName as string
-        res.setHeader('Content-Disposition', contentDisposition(fileName))
+        const { chatflowId, chatId, fileName } = await resolveChatFileRequest(req.body.chatflowId, req.body.chatId, req.body.fileName)
         const fileStream = await streamStorageFile(chatflowId, chatId, fileName)
 
         if (!fileStream) throw new InternalFlowiseError(StatusCodes.INTERNAL_SERVER_ERROR, `Error: getFileFromAssistant`)
 
+        res.setHeader('Content-Disposition', contentDisposition(fileName))
         if (fileStream instanceof fs.ReadStream && fileStream?.pipe) {
             fileStream.pipe(res)
         } else {

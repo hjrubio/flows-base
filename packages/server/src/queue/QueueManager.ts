@@ -24,11 +24,7 @@ export class QueueManager {
 
     private constructor() {
         let tlsOpts = undefined
-        if (process.env.REDIS_URL && process.env.REDIS_URL.startsWith('rediss://')) {
-            tlsOpts = {
-                rejectUnauthorized: false
-            }
-        } else if (process.env.REDIS_TLS === 'true') {
+        if ((process.env.REDIS_URL && process.env.REDIS_URL.startsWith('rediss://')) || process.env.REDIS_TLS === 'true') {
             tlsOpts = {
                 cert: process.env.REDIS_CERT ? Buffer.from(process.env.REDIS_CERT, 'base64') : undefined,
                 key: process.env.REDIS_KEY ? Buffer.from(process.env.REDIS_KEY, 'base64') : undefined,

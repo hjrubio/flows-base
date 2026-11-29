@@ -113,7 +113,7 @@ const ChatbotFull = () => {
         <>
             {!isLoading ? (
                 <>
-                    {!chatflow || chatflow.apikeyid ? (
+                    {!chatflow || chatflow.apikeyid || chatflow.requiresApiKey ? (
                         <p>Invalid Chatbot</p>
                     ) : (
                         <FullPageChat

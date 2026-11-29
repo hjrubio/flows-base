@@ -1,9 +1,12 @@
 import { BaseLanguageModel } from '@langchain/core/language_models/base'
+import { CallbackManagerForChainRun } from '@langchain/core/callbacks/manager'
 import { PromptTemplate } from '@langchain/core/prompts'
+import { ChainValues } from '@langchain/core/utils/types'
 import { APIChain } from 'langchain/chains'
 import { getBaseClasses } from '../../../src/utils'
 import { ICommonObject, INode, INodeData, INodeParams, IServerSideEventStreamer } from '../../../src/Interface'
 import { ConsoleCallbackHandler, CustomChainHandler, additionalCallbacks } from '../../../src/handler'
+import { fetchFromApiDocs } from './apiDocsRequest'
 
 export const API_URL_RAW_PROMPT_TEMPLATE = `You are given the below API Documentation:
 {api_docs}
@@ -115,6 +118,21 @@ class GETApiChain_Chains implements INode {
     }
 }
 
+class ApiDocsGETChain extends APIChain {
+    /** @ignore */
+    async _call(values: ChainValues, runManager?: CallbackManagerForChainRun): Promise<ChainValues> {
+        const question: string = values[this.inputKey]
+        const api_url = await this.apiRequestChain.predict({ question, api_docs: this.apiDocs }, runManager?.getChild('request'))
+        const res = await fetchFromApiDocs(api_url, this.apiDocs, { headers: this.headers })
+        const api_response = await res.text()
+        const answer = await this.apiAnswerChain.predict(
+            { question, api_docs: this.apiDocs, api_url, api_response },
+            runManager?.getChild('response')
+        )
+        return { [this.outputKey]: answer }
+    }
+}
+
 const getAPIChain = async (documents: string, llm: BaseLanguageModel, headers: string, urlPrompt: string, ansPrompt: string) => {
     const apiUrlPrompt = new PromptTemplate({
         inputVariables: ['api_docs', 'question'],
@@ -126,7 +144,7 @@ const getAPIChain = async (documents: string, llm: BaseLanguageModel, headers: s
         template: ansPrompt ? ansPrompt : API_RESPONSE_RAW_PROMPT_TEMPLATE
     })
 
-    const chain = APIChain.fromLLMAndAPIDocs(llm, documents, {
+    const chain = ApiDocsGETChain.fromLLMAndAPIDocs(llm, documents, {
         apiUrlPrompt,
         apiResponsePrompt,
         verbose: process.env.DEBUG === 'true',

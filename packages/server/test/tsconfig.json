@@ -1,0 +1,12 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "outDir": "/tmp/allowed-domain-tests",
+        "rootDir": "..",
+        "declaration": false,
+        "sourceMap": false,
+        "noEmit": false
+    },
+    "include": ["../src/**/*.ts", "./controllers/predictions/allowed-domains.security.test.ts"],
+    "exclude": ["node_modules"]
+}

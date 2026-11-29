@@ -238,6 +238,7 @@ export interface IncomingInput {
     question: string
     overrideConfig?: ICommonObject
     chatId?: string
+    sessionToken?: string
     stopNodeId?: string
     uploads?: IFileUpload[]
     leadEmail?: string

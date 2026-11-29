@@ -190,6 +190,9 @@ export class SSEStreamer implements IServerSideEventStreamer {
         if (apiResponse.sessionId) {
             metadataJson['sessionId'] = apiResponse.sessionId
         }
+        if (apiResponse.sessionToken) {
+            metadataJson['sessionToken'] = apiResponse.sessionToken
+        }
         if (apiResponse.memoryType) {
             metadataJson['memoryType'] = apiResponse.memoryType
         }

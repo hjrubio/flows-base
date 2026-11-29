@@ -100,7 +100,7 @@ export function getDataSource(): DataSource {
 const getDatabaseSSLFromEnv = () => {
     if (process.env.DATABASE_SSL_KEY_BASE64) {
         return {
-            rejectUnauthorized: false,
+            rejectUnauthorized: true,
             ca: Buffer.from(process.env.DATABASE_SSL_KEY_BASE64, 'base64')
         }
     } else if (process.env.DATABASE_SSL === 'true') {

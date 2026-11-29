@@ -62,6 +62,7 @@ import { buildAgentGraph } from './buildAgentGraph'
 import { getErrorMessage } from '../errors/utils'
 import { FLOWISE_METRIC_COUNTERS, FLOWISE_COUNTER_STATUS, IMetricsProvider } from '../Interface.Metrics'
 import { OMIT_QUEUE_JOB_DATA } from './constants'
+import { bindExternalChatId, createChatSessionToken, resolveExternalChatId } from './chatSession'
 
 /*
  * Initialize the ending node to be executed
@@ -243,6 +244,7 @@ export const executeFlow = async ({
         streaming: false,
         ...incomingInput
     }
+    if (!isInternal) incomingInput = bindExternalChatId(incomingInput, chatId)
 
     const question = incomingInput.question || '' // Ensure question is never undefined
     let overrideConfig = incomingInput.overrideConfig ?? {}
@@ -812,8 +814,14 @@ export const utilBuildChatflow = async (req: Request, isInternal: boolean = fals
     const isAgentFlow = chatflow.type === 'MULTIAGENT'
     const httpProtocol = req.get('x-forwarded-proto') || req.protocol
     const baseURL = `${httpProtocol}://${req.get('host')}`
-    const incomingInput: IncomingInput = req.body || {} // Ensure incomingInput is never undefined
-    const chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
+    let incomingInput: IncomingInput = req.body || {} // Ensure incomingInput is never undefined
+    let chatId: string
+    if (isInternal) {
+        chatId = incomingInput.chatId ?? incomingInput.overrideConfig?.sessionId ?? uuidv4()
+    } else {
+        chatId = await resolveExternalChatId(req, chatflow.id)
+        incomingInput = bindExternalChatId(incomingInput, chatId)
+    }
     const files = (req.files as Express.Multer.File[]) || []
     const abortControllerId = `${chatflow.id}_${chatId}`
 
@@ -851,6 +859,7 @@ export const utilBuildChatflow = async (req: Request, isInternal: boolean = fals
             if (!result) {
                 throw new Error('Job execution failed')
             }
+            if (!isInternal) result.sessionToken = await createChatSessionToken(chatflow.id, chatId)
 
             incrementSuccessMetricCounter(appServer.metricsProvider, isInternal, isAgentFlow)
             return result
@@ -861,6 +870,7 @@ export const utilBuildChatflow = async (req: Request, isInternal: boolean = fals
             executeData.signal = signal
 
             const result = await executeFlow(executeData)
+            if (!isInternal && result) result.sessionToken = await createChatSessionToken(chatflow.id, chatId)
 
             appServer.abortControllerPool.remove(abortControllerId)
             incrementSuccessMetricCounter(appServer.metricsProvider, isInternal, isAgentFlow)

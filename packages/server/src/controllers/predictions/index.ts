@@ -6,8 +6,8 @@ import predictionsServices from '../../services/predictions'
 import { InternalFlowiseError } from '../../errors/internalFlowiseError'
 import { StatusCodes } from 'http-status-codes'
 import { getRunningExpressApp } from '../../utils/getRunningExpressApp'
-import { v4 as uuidv4 } from 'uuid'
 import { getErrorMessage } from '../../errors/utils'
+import { resolveExternalChatId } from '../../utils/chatSession'
 import { MODE } from '../../Interface'
 
 // Send input message and get prediction result (External)
@@ -52,16 +52,13 @@ const createPrediction = async (req: Request, res: Response, next: NextFunction)
             }
         }
         if (isDomainAllowed) {
+            const chatId = await resolveExternalChatId(req, chatflow.id)
             const streamable = await chatflowsService.checkIfChatflowIsValidForStreaming(req.params.id)
             const isStreamingRequested = req.body.streaming === 'true' || req.body.streaming === true
             if (streamable?.isStreaming && isStreamingRequested) {
                 const sseStreamer = getRunningExpressApp().sseStreamer
 
-                let chatId = req.body.chatId
-                if (!req.body.chatId) {
-                    chatId = req.body.chatId ?? req.body.overrideConfig?.sessionId ?? uuidv4()
-                    req.body.chatId = chatId
-                }
+                req.body.chatId = chatId
                 try {
                     sseStreamer.addExternalClient(chatId, res)
                     res.setHeader('Content-Type', 'text/event-stream')

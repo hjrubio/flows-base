@@ -1,0 +1,13 @@
+{
+    "extends": "../tsconfig.json",
+    "compilerOptions": {
+        "declaration": false,
+        "sourceMap": false,
+        "noCheck": true,
+        "rootDir": "..",
+        "outDir": "../.tmp-public-chatflow-exposure",
+        "types": ["node"]
+    },
+    "include": ["../src/**/*.ts", "./public-chatflow-data-exposure.test.ts", "./flowise-components-shim.d.ts"],
+    "exclude": ["../src/**/*.test.ts", "node_modules"]
+}

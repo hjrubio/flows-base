@@ -1055,25 +1055,27 @@ export const replaceInputsWithConfig = (
         return parameter?.enabled ?? false
     }
 
+    const isFileInputParam = (paramName: string): boolean => {
+        return (flowNodeData.inputParams ?? []).some((param) => param.name === paramName && param.type === 'file')
+    }
+
     const getParamValues = (inputsObj: ICommonObject) => {
         for (const config in overrideConfig) {
             /**
              * Several conditions:
-             * 1. If config is 'analytics', always allow it
-             * 2. If config is 'vars', check its object and filter out the variables that are not enabled for override
-             * 3. If typeof config's value is an object, check if the node id is in the overrideConfig object and if the parameter (systemMessagePrompt) is enabled
+             * 1. If config is 'vars', check its object and filter out the variables that are not enabled for override
+             * 2. If typeof config's value is an object, check if the node id is in the overrideConfig object and if the parameter (systemMessagePrompt) is enabled
              * Example:
              * "systemMessagePrompt": {
              *  "chatPromptTemplate_0": "You are an assistant"
              * }
-             * 4. If typeof config's value is a string, check if the parameter is enabled
+             * 3. If typeof config's value is a string, check if the parameter is enabled
              * Example:
              * "systemMessagePrompt": "You are an assistant"
+             * Every other config, including 'analytics', must be enabled for the node to be applied.
              */
 
-            if (config === 'analytics') {
-                // pass
-            } else if (config === 'vars') {
+            if (config === 'vars') {
                 if (typeof overrideConfig[config] === 'object') {
                     const filteredVars: ICommonObject = {}
 
@@ -1102,10 +1104,16 @@ export const replaceInputsWithConfig = (
                      * }
                      */
                     continue
+                } else if (!isParameterEnabled(flowNodeData.label, config)) {
+                    continue
                 }
             } else {
                 // Skip if it is an override "files" input, such as pdfFile, txtFile, etc
-                if (typeof overrideConfig[config] === 'string' && overrideConfig[config].includes('FILE-STORAGE::')) {
+                if (
+                    typeof overrideConfig[config] === 'string' &&
+                    overrideConfig[config].startsWith('FILE-STORAGE::') &&
+                    isFileInputParam(config)
+                ) {
                     // pass
                 } else if (!isParameterEnabled(flowNodeData.label, config)) {
                     // Only proceed if the parameter is enabled

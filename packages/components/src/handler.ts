@@ -1,3 +1,4 @@
+import path from 'path'
 import { Logger } from 'winston'
 import { v4 as uuidv4 } from 'uuid'
 import { Client } from 'langsmith'
@@ -5,26 +6,23 @@ import CallbackHandler from 'langfuse-langchain'
 import lunary from 'lunary'
 import { RunTree, RunTreeConfig, Client as LangsmithClient } from 'langsmith'
 import { Langfuse, LangfuseTraceClient, LangfuseSpanClient, LangfuseGenerationClient } from 'langfuse'
-import { LangChainInstrumentation } from '@arizeai/openinference-instrumentation-langchain'
 import { Metadata } from '@grpc/grpc-js'
 import opentelemetry, { Span, SpanStatusCode } from '@opentelemetry/api'
 import { OTLPTraceExporter as GrpcOTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-grpc'
 import { OTLPTraceExporter as ProtoOTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto'
-import { registerInstrumentations } from '@opentelemetry/instrumentation'
 import { Resource } from '@opentelemetry/resources'
 import { SimpleSpanProcessor, Tracer } from '@opentelemetry/sdk-trace-base'
 import { NodeTracerProvider } from '@opentelemetry/sdk-trace-node'
 import { ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions'
 
 import { BaseCallbackHandler, NewTokenIndices, HandleLLMNewTokenCallbackFields } from '@langchain/core/callbacks/base'
-import * as CallbackManagerModule from '@langchain/core/callbacks/manager'
 import { LangChainTracer, LangChainTracerFields } from '@langchain/core/tracers/tracer_langchain'
 import { BaseTracer, Run } from '@langchain/core/tracers/base'
 import { ChainValues } from '@langchain/core/utils/types'
 import { AgentAction } from '@langchain/core/agents'
 import { LunaryHandler } from '@langchain/community/callbacks/handlers/lunary'
 
-import { getCredentialData, getCredentialParam, getEnvironmentVariable } from './utils'
+import { getCredentialData, getEnvironmentVariable } from './utils'
 import { ICommonObject, IDatabaseEntity, INodeData, IServerSideEventStreamer } from './Interface'
 import { LangWatch, LangWatchSpan, LangWatchTrace, autoconvertTypedValues } from 'langwatch'
 import { DataSource } from 'typeorm'
@@ -35,6 +33,39 @@ interface AgentRun extends Run {
     actions: AgentAction[]
 }
 
+// The package entry point only exports the process-wide instrumentation, not its LangChain callback handler
+const { LangChainTracer: OpenInferenceLangChainTracer } = require(path.join(
+    path.dirname(require.resolve('@arizeai/openinference-instrumentation-langchain')),
+    'tracer.js'
+))
+
+/**
+ * `nodeData.inputs.analytics` can come from a prediction request's overrideConfig, so it may only carry
+ * trace metadata. Endpoints, keys and client objects for a tracing provider must come from the saved credential.
+ */
+const ANALYTICS_OVERRIDE_FIELDS: Record<string, string[]> = {
+    langSmith: ['projectName', 'project_name', 'exampleId', 'name', 'tags', 'metadata', 'extra'],
+    langFuse: ['userId', 'sessionId', 'name', 'tags', 'metadata', 'version', 'release'],
+    lunary: ['userId', 'userProps', 'name', 'tags', 'metadata'],
+    langWatch: ['name', 'metadata'],
+    arize: ['projectName', 'sessionId'],
+    phoenix: ['projectName', 'sessionId']
+}
+
+const getAnalyticsOverride = (nodeData: INodeData | undefined, provider: string): any => {
+    const override = nodeData?.inputs?.analytics?.[provider]
+    const allowed: ICommonObject = {}
+    if (!override || typeof override !== 'object') return allowed
+    for (const field of ANALYTICS_OVERRIDE_FIELDS[provider] ?? []) {
+        if (Object.prototype.hasOwnProperty.call(override, field)) allowed[field] = override[field]
+    }
+    return allowed
+}
+
+const getAnalyticsCredentialParam = (paramName: string, credentialData: ICommonObject): any => {
+    return credentialData[paramName]
+}
+
 interface ArizeTracerOptions {
     apiKey: string
     spaceId: string
@@ -42,37 +73,32 @@ interface ArizeTracerOptions {
     projectName: string
     sdkIntegration?: string
     sessionId?: string
-    enableCallback?: boolean
+}
+
+function createArizeTracerProvider(options: ArizeTracerOptions): NodeTracerProvider {
+    const SEMRESATTRS_PROJECT_NAME = 'openinference.project.name'
+    const metadata = new Metadata()
+    metadata.set('api_key', options.apiKey)
+    metadata.set('space_id', options.spaceId)
+    const traceExporter = new GrpcOTLPTraceExporter({
+        url: `${options.baseUrl}/v1`,
+        metadata
+    })
+    const tracerProvider = new NodeTracerProvider({
+        resource: new Resource({
+            [ATTR_SERVICE_NAME]: options.projectName,
+            [ATTR_SERVICE_VERSION]: '1.0.0',
+            [SEMRESATTRS_PROJECT_NAME]: options.projectName,
+            model_id: options.projectName
+        })
+    })
+    tracerProvider.addSpanProcessor(new SimpleSpanProcessor(traceExporter))
+    return tracerProvider
 }
 
 function getArizeTracer(options: ArizeTracerOptions): Tracer | undefined {
-    const SEMRESATTRS_PROJECT_NAME = 'openinference.project.name'
     try {
-        const metadata = new Metadata()
-        metadata.set('api_key', options.apiKey)
-        metadata.set('space_id', options.spaceId)
-        const traceExporter = new GrpcOTLPTraceExporter({
-            url: `${options.baseUrl}/v1`,
-            metadata
-        })
-        const tracerProvider = new NodeTracerProvider({
-            resource: new Resource({
-                [ATTR_SERVICE_NAME]: options.projectName,
-                [ATTR_SERVICE_VERSION]: '1.0.0',
-                [SEMRESATTRS_PROJECT_NAME]: options.projectName,
-                model_id: options.projectName
-            })
-        })
-        tracerProvider.addSpanProcessor(new SimpleSpanProcessor(traceExporter))
-        if (options.enableCallback) {
-            registerInstrumentations({
-                instrumentations: []
-            })
-            const lcInstrumentation = new LangChainInstrumentation()
-            lcInstrumentation.manuallyInstrument(CallbackManagerModule)
-            tracerProvider.register()
-        }
-        return tracerProvider.getTracer(`arize-tracer-${uuidv4().toString()}`)
+        return createArizeTracerProvider(options).getTracer(`arize-tracer-${uuidv4().toString()}`)
     } catch (err) {
         if (process.env.DEBUG === 'true') console.error(`Error setting up Arize tracer: ${err.message}`)
         return undefined
@@ -85,39 +111,72 @@ interface PhoenixTracerOptions {
     projectName: string
     sdkIntegration?: string
     sessionId?: string
-    enableCallback?: boolean
+}
+
+function createPhoenixTracerProvider(options: PhoenixTracerOptions): NodeTracerProvider {
+    const SEMRESATTRS_PROJECT_NAME = 'openinference.project.name'
+    const traceExporter = new ProtoOTLPTraceExporter({
+        url: `${options.baseUrl}/v1/traces`,
+        headers: {
+            api_key: options.apiKey
+        }
+    })
+    const tracerProvider = new NodeTracerProvider({
+        resource: new Resource({
+            [ATTR_SERVICE_NAME]: options.projectName,
+            [ATTR_SERVICE_VERSION]: '1.0.0',
+            [SEMRESATTRS_PROJECT_NAME]: options.projectName
+        })
+    })
+    tracerProvider.addSpanProcessor(new SimpleSpanProcessor(traceExporter))
+    return tracerProvider
 }
 
 function getPhoenixTracer(options: PhoenixTracerOptions): Tracer | undefined {
-    const SEMRESATTRS_PROJECT_NAME = 'openinference.project.name'
     try {
-        const traceExporter = new ProtoOTLPTraceExporter({
-            url: `${options.baseUrl}/v1/traces`,
-            headers: {
-                api_key: options.apiKey
-            }
-        })
-        const tracerProvider = new NodeTracerProvider({
-            resource: new Resource({
-                [ATTR_SERVICE_NAME]: options.projectName,
-                [ATTR_SERVICE_VERSION]: '1.0.0',
-                [SEMRESATTRS_PROJECT_NAME]: options.projectName
-            })
-        })
-        tracerProvider.addSpanProcessor(new SimpleSpanProcessor(traceExporter))
-        if (options.enableCallback) {
-            registerInstrumentations({
-                instrumentations: []
-            })
-            const lcInstrumentation = new LangChainInstrumentation()
-            lcInstrumentation.manuallyInstrument(CallbackManagerModule)
-            tracerProvider.register()
-        }
-        return tracerProvider.getTracer(`phoenix-tracer-${uuidv4().toString()}`)
+        return createPhoenixTracerProvider(options).getTracer(`phoenix-tracer-${uuidv4().toString()}`)
     } catch (err) {
         if (process.env.DEBUG === 'true') console.error(`Error setting up Phoenix tracer: ${err.message}`)
         return undefined
     }
+}
+
+/**
+ * LangChain callback handler that exports OpenInference spans only through providers made by createTracerProvider.
+ * Registering a provider process-wide would send every later chatflow's spans to the first chatflow's endpoint.
+ * A provider is shut down once no span is open, which releases its exporter connection; the next run creates a new one.
+ */
+function getOpenInferenceCallbackHandler(createTracerProvider: () => NodeTracerProvider, label: string): BaseTracer | undefined {
+    let provider: NodeTracerProvider | undefined
+    let providerTracer: Tracer | undefined
+    const startProvider = (): Tracer => {
+        provider = createTracerProvider()
+        providerTracer = provider.getTracer(`${label.toLowerCase()}-tracer-${uuidv4().toString()}`)
+        return providerTracer
+    }
+    try {
+        startProvider()
+    } catch (err) {
+        if (process.env.DEBUG === 'true') console.error(`Error setting up ${label} tracer: ${err.message}`)
+        return undefined
+    }
+    const tracer = {
+        startSpan: (...args: Parameters<Tracer['startSpan']>) => (providerTracer ?? startProvider()).startSpan(...args)
+    }
+    const handler = new OpenInferenceLangChainTracer(tracer)
+    const endTrace = handler._endTrace.bind(handler)
+    handler._endTrace = async (run: Run) => {
+        await endTrace(run)
+        if (provider && Object.keys(handler.runs).length === 0) {
+            const finished = provider
+            provider = undefined
+            providerTracer = undefined
+            // Closing the exporter while an export is still in flight leaves its gRPC connection open
+            await finished.forceFlush().catch(() => undefined)
+            await finished.shutdown().catch(() => undefined)
+        }
+    }
+    return handler
 }
 
 function tryGetJsonSpaces() {
@@ -445,8 +504,8 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                 if (provider === 'langSmith') {
                     const langSmithProject = analytic[provider].projectName as string
 
-                    const langSmithApiKey = getCredentialParam('langSmithApiKey', credentialData, nodeData)
-                    const langSmithEndpoint = getCredentialParam('langSmithEndpoint', credentialData, nodeData)
+                    const langSmithApiKey = getAnalyticsCredentialParam('langSmithApiKey', credentialData)
+                    const langSmithEndpoint = getAnalyticsCredentialParam('langSmithEndpoint', credentialData)
 
                     const client = new Client({
                         apiUrl: langSmithEndpoint ?? 'https://api.smith.langchain.com',
@@ -459,18 +518,16 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                         client
                     }
 
-                    if (nodeData?.inputs?.analytics?.langSmith) {
-                        langSmithField = { ...langSmithField, ...nodeData?.inputs?.analytics?.langSmith }
-                    }
+                    langSmithField = { ...langSmithField, ...getAnalyticsOverride(nodeData, 'langSmith') }
 
                     const tracer = new LangChainTracer(langSmithField)
                     callbacks.push(tracer)
                 } else if (provider === 'langFuse') {
                     const release = analytic[provider].release as string
 
-                    const langFuseSecretKey = getCredentialParam('langFuseSecretKey', credentialData, nodeData)
-                    const langFusePublicKey = getCredentialParam('langFusePublicKey', credentialData, nodeData)
-                    const langFuseEndpoint = getCredentialParam('langFuseEndpoint', credentialData, nodeData)
+                    const langFuseSecretKey = getAnalyticsCredentialParam('langFuseSecretKey', credentialData)
+                    const langFusePublicKey = getAnalyticsCredentialParam('langFusePublicKey', credentialData)
+                    const langFuseEndpoint = getAnalyticsCredentialParam('langFuseEndpoint', credentialData)
 
                     let langFuseOptions: any = {
                         secretKey: langFuseSecretKey,
@@ -481,15 +538,13 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                     if (release) langFuseOptions.release = release
                     if (options.chatId) langFuseOptions.sessionId = options.chatId
 
-                    if (nodeData?.inputs?.analytics?.langFuse) {
-                        langFuseOptions = { ...langFuseOptions, ...nodeData?.inputs?.analytics?.langFuse }
-                    }
+                    langFuseOptions = { ...langFuseOptions, ...getAnalyticsOverride(nodeData, 'langFuse') }
 
                     const handler = new CallbackHandler(langFuseOptions)
                     callbacks.push(handler)
                 } else if (provider === 'lunary') {
-                    const lunaryPublicKey = getCredentialParam('lunaryAppId', credentialData, nodeData)
-                    const lunaryEndpoint = getCredentialParam('lunaryEndpoint', credentialData, nodeData)
+                    const lunaryPublicKey = getAnalyticsCredentialParam('lunaryAppId', credentialData)
+                    const lunaryEndpoint = getAnalyticsCredentialParam('lunaryEndpoint', credentialData)
 
                     let lunaryFields = {
                         publicKey: lunaryPublicKey,
@@ -498,16 +553,14 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                         flowiseOptions: options
                     }
 
-                    if (nodeData?.inputs?.analytics?.lunary) {
-                        lunaryFields = { ...lunaryFields, ...nodeData?.inputs?.analytics?.lunary }
-                    }
+                    lunaryFields = { ...lunaryFields, ...getAnalyticsOverride(nodeData, 'lunary') }
 
                     const handler = new ExtendedLunaryHandler(lunaryFields)
 
                     callbacks.push(handler)
                 } else if (provider === 'langWatch') {
-                    const langWatchApiKey = getCredentialParam('langWatchApiKey', credentialData, nodeData)
-                    const langWatchEndpoint = getCredentialParam('langWatchEndpoint', credentialData, nodeData)
+                    const langWatchApiKey = getAnalyticsCredentialParam('langWatchApiKey', credentialData)
+                    const langWatchEndpoint = getAnalyticsCredentialParam('langWatchEndpoint', credentialData)
 
                     const langwatch = new LangWatch({
                         apiKey: langWatchApiKey,
@@ -517,9 +570,9 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                     const trace = langwatch.getTrace()
                     callbacks.push(trace.getLangChainCallback())
                 } else if (provider === 'arize') {
-                    const arizeApiKey = getCredentialParam('arizeApiKey', credentialData, nodeData)
-                    const arizeSpaceId = getCredentialParam('arizeSpaceId', credentialData, nodeData)
-                    const arizeEndpoint = getCredentialParam('arizeEndpoint', credentialData, nodeData)
+                    const arizeApiKey = getAnalyticsCredentialParam('arizeApiKey', credentialData)
+                    const arizeSpaceId = getAnalyticsCredentialParam('arizeSpaceId', credentialData)
+                    const arizeEndpoint = getAnalyticsCredentialParam('arizeEndpoint', credentialData)
                     const arizeProject = analytic[provider].projectName as string
 
                     let arizeOptions: ArizeTracerOptions = {
@@ -527,37 +580,31 @@ export const additionalCallbacks = async (nodeData: INodeData, options: ICommonO
                         spaceId: arizeSpaceId,
                         baseUrl: arizeEndpoint ?? 'https://otlp.arize.com',
                         projectName: arizeProject ?? 'default',
-                        sdkIntegration: 'Flowise',
-                        enableCallback: true
+                        sdkIntegration: 'Flowise'
                     }
 
                     if (options.chatId) arizeOptions.sessionId = options.chatId
-                    if (nodeData?.inputs?.analytics?.arize) {
-                        arizeOptions = { ...arizeOptions, ...nodeData?.inputs?.analytics?.arize }
-                    }
+                    arizeOptions = { ...arizeOptions, ...getAnalyticsOverride(nodeData, 'arize') }
 
-                    const tracer: Tracer | undefined = getArizeTracer(arizeOptions)
-                    callbacks.push(tracer)
+                    const handler = getOpenInferenceCallbackHandler(() => createArizeTracerProvider(arizeOptions), 'Arize')
+                    if (handler) callbacks.push(handler)
                 } else if (provider === 'phoenix') {
-                    const phoenixApiKey = getCredentialParam('phoenixApiKey', credentialData, nodeData)
-                    const phoenixEndpoint = getCredentialParam('phoenixEndpoint', credentialData, nodeData)
+                    const phoenixApiKey = getAnalyticsCredentialParam('phoenixApiKey', credentialData)
+                    const phoenixEndpoint = getAnalyticsCredentialParam('phoenixEndpoint', credentialData)
                     const phoenixProject = analytic[provider].projectName as string
 
                     let phoenixOptions: PhoenixTracerOptions = {
                         apiKey: phoenixApiKey,
                         baseUrl: phoenixEndpoint ?? 'https://app.phoenix.arize.com',
                         projectName: phoenixProject ?? 'default',
-                        sdkIntegration: 'Flowise',
-                        enableCallback: true
+                        sdkIntegration: 'Flowise'
                     }
 
                     if (options.chatId) phoenixOptions.sessionId = options.chatId
-                    if (nodeData?.inputs?.analytics?.phoenix) {
-                        phoenixOptions = { ...phoenixOptions, ...nodeData?.inputs?.analytics?.phoenix }
-                    }
+                    phoenixOptions = { ...phoenixOptions, ...getAnalyticsOverride(nodeData, 'phoenix') }
 
-                    const tracer: Tracer | undefined = getPhoenixTracer(phoenixOptions)
-                    callbacks.push(tracer)
+                    const handler = getOpenInferenceCallbackHandler(() => createPhoenixTracerProvider(phoenixOptions), 'Phoenix')
+                    if (handler) callbacks.push(handler)
                 }
             }
         }
@@ -592,8 +639,8 @@ export class AnalyticHandler {
                     const credentialData = await getCredentialData(credentialId ?? '', this.options)
                     if (provider === 'langSmith') {
                         const langSmithProject = analytic[provider].projectName as string
-                        const langSmithApiKey = getCredentialParam('langSmithApiKey', credentialData, this.nodeData)
-                        const langSmithEndpoint = getCredentialParam('langSmithEndpoint', credentialData, this.nodeData)
+                        const langSmithApiKey = getAnalyticsCredentialParam('langSmithApiKey', credentialData)
+                        const langSmithEndpoint = getAnalyticsCredentialParam('langSmithEndpoint', credentialData)
 
                         const client = new LangsmithClient({
                             apiUrl: langSmithEndpoint ?? 'https://api.smith.langchain.com',
@@ -603,9 +650,9 @@ export class AnalyticHandler {
                         this.handlers['langSmith'] = { client, langSmithProject }
                     } else if (provider === 'langFuse') {
                         const release = analytic[provider].release as string
-                        const langFuseSecretKey = getCredentialParam('langFuseSecretKey', credentialData, this.nodeData)
-                        const langFusePublicKey = getCredentialParam('langFusePublicKey', credentialData, this.nodeData)
-                        const langFuseEndpoint = getCredentialParam('langFuseEndpoint', credentialData, this.nodeData)
+                        const langFuseSecretKey = getAnalyticsCredentialParam('langFuseSecretKey', credentialData)
+                        const langFusePublicKey = getAnalyticsCredentialParam('langFusePublicKey', credentialData)
+                        const langFuseEndpoint = getAnalyticsCredentialParam('langFuseEndpoint', credentialData)
 
                         const langfuse = new Langfuse({
                             secretKey: langFuseSecretKey,
@@ -616,8 +663,8 @@ export class AnalyticHandler {
                         })
                         this.handlers['langFuse'] = { client: langfuse }
                     } else if (provider === 'lunary') {
-                        const lunaryPublicKey = getCredentialParam('lunaryAppId', credentialData, this.nodeData)
-                        const lunaryEndpoint = getCredentialParam('lunaryEndpoint', credentialData, this.nodeData)
+                        const lunaryPublicKey = getAnalyticsCredentialParam('lunaryAppId', credentialData)
+                        const lunaryEndpoint = getAnalyticsCredentialParam('lunaryEndpoint', credentialData)
 
                         lunary.init({
                             publicKey: lunaryPublicKey,
@@ -627,8 +674,8 @@ export class AnalyticHandler {
 
                         this.handlers['lunary'] = { client: lunary }
                     } else if (provider === 'langWatch') {
-                        const langWatchApiKey = getCredentialParam('langWatchApiKey', credentialData, this.nodeData)
-                        const langWatchEndpoint = getCredentialParam('langWatchEndpoint', credentialData, this.nodeData)
+                        const langWatchApiKey = getAnalyticsCredentialParam('langWatchApiKey', credentialData)
+                        const langWatchEndpoint = getAnalyticsCredentialParam('langWatchEndpoint', credentialData)
 
                         const langwatch = new LangWatch({
                             apiKey: langWatchApiKey,
@@ -637,9 +684,9 @@ export class AnalyticHandler {
 
                         this.handlers['langWatch'] = { client: langwatch }
                     } else if (provider === 'arize') {
-                        const arizeApiKey = getCredentialParam('arizeApiKey', credentialData, this.nodeData)
-                        const arizeSpaceId = getCredentialParam('arizeSpaceId', credentialData, this.nodeData)
-                        const arizeEndpoint = getCredentialParam('arizeEndpoint', credentialData, this.nodeData)
+                        const arizeApiKey = getAnalyticsCredentialParam('arizeApiKey', credentialData)
+                        const arizeSpaceId = getAnalyticsCredentialParam('arizeSpaceId', credentialData)
+                        const arizeEndpoint = getAnalyticsCredentialParam('arizeEndpoint', credentialData)
                         const arizeProject = analytic[provider].projectName as string
 
                         let arizeOptions: ArizeTracerOptions = {
@@ -647,8 +694,7 @@ export class AnalyticHandler {
                             spaceId: arizeSpaceId,
                             baseUrl: arizeEndpoint ?? 'https://otlp.arize.com',
                             projectName: arizeProject ?? 'default',
-                            sdkIntegration: 'Flowise',
-                            enableCallback: false
+                            sdkIntegration: 'Flowise'
                         }
 
                         const arize: Tracer | undefined = getArizeTracer(arizeOptions)
@@ -656,16 +702,15 @@ export class AnalyticHandler {
 
                         this.handlers['arize'] = { client: arize, arizeProject, rootSpan }
                     } else if (provider === 'phoenix') {
-                        const phoenixApiKey = getCredentialParam('phoenixApiKey', credentialData, this.nodeData)
-                        const phoenixEndpoint = getCredentialParam('phoenixEndpoint', credentialData, this.nodeData)
+                        const phoenixApiKey = getAnalyticsCredentialParam('phoenixApiKey', credentialData)
+                        const phoenixEndpoint = getAnalyticsCredentialParam('phoenixEndpoint', credentialData)
                         const phoenixProject = analytic[provider].projectName as string
 
                         let phoenixOptions: PhoenixTracerOptions = {
                             apiKey: phoenixApiKey,
                             baseUrl: phoenixEndpoint ?? 'https://app.phoenix.arize.com',
                             projectName: phoenixProject ?? 'default',
-                            sdkIntegration: 'Flowise',
-                            enableCallback: false
+                            sdkIntegration: 'Flowise'
                         }
 
                         const phoenix: Tracer | undefined = getPhoenixTracer(phoenixOptions)
@@ -701,7 +746,7 @@ export class AnalyticHandler {
                     serialized: {},
                     project_name: this.handlers['langSmith'].langSmithProject,
                     client: this.handlers['langSmith'].client,
-                    ...this.nodeData?.inputs?.analytics?.langSmith
+                    ...getAnalyticsOverride(this.nodeData, 'langSmith')
                 }
                 const parentRun = new RunTree(parentRunConfig)
                 await parentRun.postRun()
@@ -733,7 +778,7 @@ export class AnalyticHandler {
                     name,
                     sessionId: this.options.chatId,
                     metadata: { tags: ['openai-assistant'] },
-                    ...this.nodeData?.inputs?.analytics?.langFuse
+                    ...getAnalyticsOverride(this.nodeData, 'langFuse')
                 })
             } else {
                 langfuseTraceClient = this.handlers['langFuse'].trace[parentIds['langFuse']]
@@ -767,7 +812,7 @@ export class AnalyticHandler {
                     runId,
                     name,
                     input,
-                    ...this.nodeData?.inputs?.analytics?.lunary
+                    ...getAnalyticsOverride(this.nodeData, 'lunary')
                 })
                 this.handlers['lunary'].chainEvent = { [runId]: runId }
                 returnIds['lunary'].chainEvent = runId
@@ -782,7 +827,7 @@ export class AnalyticHandler {
                 langwatchTrace = langwatch.getTrace({
                     name,
                     metadata: { tags: ['openai-assistant'], threadId: this.options.chatId },
-                    ...this.nodeData?.inputs?.analytics?.langWatch
+                    ...getAnalyticsOverride(this.nodeData, 'langWatch')
                 })
             } else {
                 langwatchTrace = this.handlers['langWatch'].trace[parentIds['langWatch']]
